@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import quantity, rules
+from . import photos, quantity, rules
 from .const import DOMAIN
 from .rules import Data
 
@@ -26,6 +26,7 @@ TEXT_FIELDS = ("written", "steps", "notes")
 RECIPE_FIELDS = {
     "id", "name", "servings", "batch", "effort", "tier", "meal_types", "protein", "total_time", "source",
     "source_link", "pairs_with", "nutrition", "notion_url", "lines", "about", "written", "steps", "notes", "ignored",
+    "photo",
 }  # fmt: skip
 INGREDIENT_FIELDS = {
     "id", "name", "category", "unit", "package", "package_size", "on_hand", "had", "have_it", "staple",
@@ -54,6 +55,7 @@ class Kitchen:
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the kitchen."""
+        self.hass = hass
         self._store: Store[Data] = Store(hass, STORAGE_VERSION, DOMAIN, private=True)
         self.data: Data = _empty(self.this_week())
         self._listeners: list[Callable[[], None]] = []
@@ -136,7 +138,7 @@ class Kitchen:
             "calendar_week": self.this_week(),
             "today": dt_util.now().date().isoformat(),
             "meals": [
-                {**meal, "effort": self.data["recipes"].get(meal.get("recipe") or "", {}).get("effort"), "makes": rules.servings_to_make(meal, self.data["recipes"].get(meal.get("recipe") or ""))}
+                {**meal, "effort": self.data["recipes"].get(meal.get("recipe") or "", {}).get("effort"), "photo": self.data["recipes"].get(meal.get("recipe") or "", {}).get("photo"), "makes": rules.servings_to_make(meal, self.data["recipes"].get(meal.get("recipe") or ""))}
                 for meal in sorted(self.data["meals"].values(), key=rules.meal_order)
                 if meal["week"] == week
             ],
@@ -149,7 +151,7 @@ class Kitchen:
             },
             "recipes": [
                 {
-                    **{key: recipe.get(key) for key in ("id", "name", "servings", "effort", "tier", "meal_types", "protein", "total_time")},
+                    **{key: recipe.get(key) for key in ("id", "name", "servings", "effort", "tier", "meal_types", "protein", "total_time", "photo")},
                     "items": sorted({self.data["ingredients"][line["ingredient"]]["name"] for line in recipe["lines"] if line.get("ingredient") in self.data["ingredients"]}),
                     "warnings": len(warnings.get(recipe["id"], [])),
                     "missing": len(missing.get(recipe["id"], [])),
@@ -286,6 +288,17 @@ class Kitchen:
             changes["servings"] = _positive(changes["servings"], "Servings")
         recipe.update(changes)
         self._changed(recipes=True)
+
+    @callback
+    def set_photo(self, recipe_id: str, photo: str | None) -> None:
+        """Show a picture on a recipe, and throw away the one it replaces."""
+        recipe = self._recipe(recipe_id)
+        if photo is not None and not photos.is_ours(self.hass, photo):
+            raise KitchenError("That photo didn't arrive. Try adding it again.")
+        old, recipe["photo"] = recipe.get("photo"), photo
+        if old and not any(other.get("photo") == old for other in self.data["recipes"].values()):
+            photos.async_remove(self.hass, old)
+        self._changed()
 
     def _line(self, recipe_id: str, index: int, ingredient: str | None) -> tuple[list[Data], int]:
         """A recipe's lines, once it's sure the line is still the one on the person's screen."""
@@ -436,6 +449,7 @@ def _read_file(incoming: Data, week: str) -> Data:
         for recipe in incoming["recipes"]:
             clean = {key: value for key, value in recipe.items() if key in RECIPE_FIELDS}
             clean["servings"] = _number(recipe.get("servings"), f"{recipe['name']}: servings")
+            clean["photo"] = photos.clean_id(recipe.get("photo"))
             clean["written"] = [str(line) for line in recipe.get("written") or []]
             clean["steps"] = [str(step) for step in recipe.get("steps") or []]
             clean["notes"] = [str(note) for note in recipe.get("notes") or []]

@@ -189,6 +189,12 @@ def ws_edit_line(kitchen: Kitchen, connection: Connection, msg: Message) -> None
     kitchen.edit_line(msg["recipe"], msg["line"], msg["ingredient"], msg.get("qty"), msg.get("checked"))
 
 
+@_command({vol.Required("type"): "family_kitchen/set_photo", vol.Required("recipe"): ID, vol.Required("photo"): vol.Any(None, ID)})
+def ws_set_photo(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Show an uploaded picture on a recipe, or take it off."""
+    kitchen.set_photo(msg["recipe"], msg["photo"])
+
+
 @_command({vol.Required("type"): "family_kitchen/ingredients"})
 def ws_ingredients(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     """Everything that can go on a shopping line."""
@@ -264,6 +270,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_withdraw,
         ws_edit_recipe,
         ws_edit_line,
+        ws_set_photo,
         ws_ingredients,
         ws_add_line,
         ws_remove_line,

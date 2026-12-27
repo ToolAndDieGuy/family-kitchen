@@ -114,6 +114,15 @@ button:disabled { opacity: .45; cursor: default; }
 .form .check input { width: 24px; height: 24px; accent-color: var(--pick); }
 .picks button { display: block; width: 100%; min-height: 48px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
 
+/* Photos */
+.photo { float: right; width: min(340px, 42%); aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; margin: 0 0 16px 24px; }
+.sheet .note, .sheet .form { display: flow-root; }
+.sheet .two { clear: right; }
+.picked { overflow: hidden; }
+.picked img { display: block; width: calc(100% + 28px); margin: -14px -14px 12px; aspect-ratio: 16 / 9; object-fit: cover; }
+.entry.pic { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 0 14px; align-items: center; }
+.entry img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; }
+
 /* Dialog */
 dialog { border: 0; padding: 0; width: min(980px, 96vw); max-height: 92dvh; border-radius: 16px; background: var(--card-background-color, #fff); color: var(--primary-text-color); overflow: auto; overscroll-behavior: contain; }
 dialog::backdrop { background: rgba(0,0,0,.55); }
@@ -136,7 +145,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
   .day { border-right: 0; border-top: 1px solid var(--line); padding: 14px 10px; }
   .picked, .empty { min-height: 0; }
 }
-@media (max-width: 700px) { .two { grid-template-columns: 1fr; } .days { grid-template-columns: repeat(4, 1fr); } .top .btn { flex: 1 1 auto; } .top h1 { flex-basis: 100%; } }
+@media (max-width: 700px) { .photo { float: none; display: block; width: 100%; margin: 0 0 14px; aspect-ratio: 3 / 2; } .two { grid-template-columns: 1fr; } .days { grid-template-columns: repeat(4, 1fr); } .top .btn { flex: 1 1 auto; } .top h1 { flex-basis: 100%; } }
 `;
 
 /* One live connection per page of the app, shared by the cards and kept per week.
@@ -205,17 +214,35 @@ function follow(hass, week, listener) {
   };
 }
 
+// Phone photos run to 10 MB and more. This makes one sharp enough for a wall screen, turned the right way up.
+const LONGEST = 1600;
+async function shrink(file) {
+  const picture = await createImageBitmap(file);
+  const by = Math.min(1, LONGEST / Math.max(picture.width, picture.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(picture.width * by);
+  canvas.height = Math.round(picture.height * by);
+  const pen = canvas.getContext("2d");
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  picture.close();
+  return new Promise((done, fail) => canvas.toBlob((blob) => (blob ? done(blob) : fail(new Error("empty picture"))), "image/jpeg", 0.86));
+}
+
 class KitchenCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" }).innerHTML = `<style>${CSS}</style><div class="page" id="page"></div><dialog aria-labelledby="dt"></dialog><div id="toast" role="status"></div>`;
     this.page = this.shadowRoot.getElementById("page");
     this.dialog = this.shadowRoot.querySelector("dialog");
+    this.toaster = this.shadowRoot.getElementById("toast");
     this.week = null;
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
-    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this.dialog.innerHTML = ""; });
+    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; });
   }
   setConfig(config) { this.config = config || {}; }
   getCardSize() { return 12; }
@@ -267,7 +294,7 @@ class KitchenCard extends HTMLElement {
     catch (err) { this.toast(err?.message || "That didn't work. Try again."); return { ok: false }; }
   }
   toast(text) {
-    const t = this.shadowRoot.getElementById("toast");
+    const t = this.toaster;
     t.innerHTML = `<div class="toast">${esc(text)}</div>`;
     // A dialog sits above everything else on the page, so the message has to go inside it.
     if (this.dialog.open) this.dialog.append(t); else this.shadowRoot.append(t);
@@ -284,6 +311,7 @@ class KitchenCard extends HTMLElement {
   _change(e) {
     const el = e.target;
     if (el.matches("[data-file]")) this._load(el);
+    else if (el.matches("[data-photo]")) { const file = el.files[0]; el.value = ""; if (file) this.addPhoto(el.dataset.photo, file); }
     else if (el.dataset.set) this["set_" + el.dataset.set]?.call(this, el.dataset, el.value.trim(), el);
   }
   do_pickfile() { this.shadowRoot.querySelector("[data-file]").click(); }
@@ -298,6 +326,29 @@ class KitchenCard extends HTMLElement {
     else if (ok) this.toast(`Loaded ${count(result.recipes, "recipe")} and ${count(result.ingredients, "ingredient")}.`);
   }
 
+  /* Photos live in Home Assistant's own picture storage. The recipe only keeps which one is its own. */
+  _img(photo, size, cls = "") {
+    if (!photo) return "";
+    const path = `/api/image/serve/${encodeURIComponent(photo)}/${size}`;
+    return `<img ${cls ? `class="${cls}"` : ""} src="${esc(this._hass.hassUrl ? this._hass.hassUrl(path) : path)}" alt="" loading="lazy" decoding="async">`;
+  }
+  do_pickphoto() { this.dialog.querySelector("[data-photo]").click(); }
+  do_nophoto({ id }) { this.call("set_photo", { recipe: id, photo: null }); }
+  async addPhoto(id, file) {
+    let small;
+    this.toast("Adding the photo…");
+    try { small = await shrink(file); } catch { this.toast("That picture couldn't be opened. Try a JPEG or PNG."); return false; }
+    try {
+      const form = new FormData();
+      form.append("file", new File([small], `family-kitchen-${id}.jpg`, { type: "image/jpeg" }));
+      const answer = await this._hass.fetchWithAuth("/api/image/upload", { method: "POST", body: form });
+      if (!answer.ok) throw new Error(answer.status);
+      const { ok } = await this.call("set_photo", { recipe: id, photo: (await answer.json()).id });
+      if (ok) this.toast("Photo added.");
+      return ok;
+    } catch { this.toast("The photo didn't upload. Check the connection and try again."); return false; }
+  }
+
   /* Dialogs. this.open is a function that draws the current one, so a change redraws it in place. */
   async show(draw) {
     this.open = draw;
@@ -310,7 +361,9 @@ class KitchenCard extends HTMLElement {
     if (this.open !== draw) return;
     if (!html) { this.dialog.close(); return; }
     const at = this.dialog.scrollTop;
+    const telling = this.toaster.parentNode === this.dialog;
     this.dialog.innerHTML = html;
+    if (telling) this.dialog.append(this.toaster);
     this.dialog.scrollTop = at;
   }
   do_close() { this.dialog.close(); }
@@ -391,7 +444,7 @@ class KitchenCard extends HTMLElement {
       ? `<div class="step"><label class="sub" for="q${i}">Shop for</label><input class="field" id="q${i}" type="number" inputmode="decimal" min="0" step="any" value="${l.qty ?? ""}" data-set="line" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}"><span class="sub">${esc(l.unit === "count" ? "" : l.unit)} ${esc(l.name)}</span><button class="linkish" data-do="removeline" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}" aria-label="Take ${esc(l.name)} off">Take off</button></div>` : ""}</li>`).join("");
     const url = link(r.source_link), notion = link(r.notion_url);
     return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1><button class="btn small" data-do="close">Close</button></header>
-      <p class="sub">${esc(facts)}</p>
+      ${this._img(r.photo, "original", "photo")}<p class="sub">${esc(facts)}</p>
       ${r.about ? `<p style="margin-top:8px;max-width:70ch">${esc(r.about)}</p>` : ""}
       ${r.history?.cooked ? `<p class="sub">Cooked ${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}” ${v > 1 ? v + " times" : ""}`).join("")}</p>` : ""}
       ${r.servings ? "" : `<div class="note warn" style="margin:16px 0 0"><h2>How many does this serve?</h2><p>Its ingredients can't go on the shopping list until this is filled in.</p><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings" data-set="servings_of" data-id="${id}"><button class="btn">Save</button></div></div>`}
@@ -408,7 +461,7 @@ class KitchenCard extends HTMLElement {
       ${this.edit ? `<h2>How much to make</h2><div class="acts"><button class="btn ${r.batch === "Scale to us" ? "" : "on"}" data-do="batch" data-id="${id}" data-value="Whole recipe">The whole recipe</button><button class="btn ${r.batch === "Scale to us" ? "on" : ""}" data-do="batch" data-id="${id}" data-value="Scale to us">Just enough for us (2.5)</button></div>
       <div class="step"><label for="sv">Recipe serves</label><input class="field" id="sv" type="number" inputmode="decimal" min="0" step="any" value="${r.servings ?? ""}" data-set="servings_of" data-id="${id}"></div>
       <h2>List</h2><div class="acts">${["Favorites", "To try"].map((t) => `<button class="btn ${r.tier === t ? "on" : ""}" data-do="tier" data-id="${id}" data-value="${t}">${t}</button>`).join("")}</div>` : ""}
-      <div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button></div></div>`;
+      <div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button>${r.photo && !this.edit ? "" : `<button class="btn" data-do="pickphoto">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${id}">`}${r.photo && this.edit ? `<button class="btn" data-do="nophoto" data-id="${id}">Remove the photo</button>` : ""}</div></div>`;
   }
 }
 
@@ -442,7 +495,7 @@ class DinnersCard extends KitchenCard {
   _pick(m, past) {
     const line = m.type === "Leftovers" ? "Nothing to buy" : m.cooked ? (m.rating ? `Cooked: ${m.rating.toLowerCase()}` : "Cooked") : past && m.slot === "Confirmed" ? "Did you cook it?" : m.slot === "Carry over" ? "Moving to next week"
       : m.already_bought ? "Already bought" : !m.recipe ? "No recipe linked" : m.makes ? `Makes ${num(m.makes)}` : "Needs its servings filled in";
-    return `<button class="picked ${m.cooked ? "done" : m.slot === "Carry over" ? "carry" : ""}" data-do="meal" data-id="${m.id}"><b>${esc(m.title)}</b><i>${esc(line)}</i></button>`;
+    return `<button class="picked ${m.cooked ? "done" : m.slot === "Carry over" ? "carry" : ""}" data-do="meal" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><i>${esc(line)}</i></button>`;
   }
   do_week({ week }) { this.showWeek(week || null); }
   async do_confirm({ id }) { await this.call("meal", { meal: id, action: "confirm" }); }
@@ -540,7 +593,7 @@ class RecipesCard extends KitchenCard {
     // A search looks everywhere, whatever meal is chosen.
     const found = this.view.recipes.filter((r) => (words.length || !f.meal || r.meal_types.includes(f.meal)) && (!f.tier || r.tier === f.tier) && (!f.effort || r.effort === f.effort)
       && words.every((w) => (r.name + " " + (r.protein || "") + " " + r.items.join(" ")).toLowerCase().includes(w)));
-    this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry" data-do="recipe" data-id="${r.id}"><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0]].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.missing ? `<span class="flag"> ${count(r.missing, "ingredient")} to add</span>` : ""}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
+    this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry ${r.photo ? "pic" : ""}" data-do="recipe" data-id="${r.id}"><div><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0]].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.missing ? `<span class="flag"> ${count(r.missing, "ingredient")} to add</span>` : ""}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</div>${this._img(r.photo, "256x256")}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
     this.page.querySelector("#save")?.remove();
     if (this.view.admin) this.page.insertAdjacentHTML("beforeend", `<div class="acts" id="save"><button class="btn small" data-do="save">Save a copy of everything</button><button class="btn small" data-do="pickfile">Add recipe text from a file</button><input type="file" accept=".json,application/json" hidden data-file></div>`);
   }

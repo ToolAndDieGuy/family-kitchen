@@ -8,6 +8,7 @@ alongside any dashboard, Family Hub included, and needs no other service.
 - **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
   see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
 - **Recipes**: search by name or ingredient, read, plan, correct amounts, and add or remove ingredients.
+- **Photos**: add one from a phone or computer with **Add a photo** on a recipe. Home Assistant stores them.
 - **Family calendar** (optional): picked dinners appear on Family Hub's calendar.
 
 ## What it checks

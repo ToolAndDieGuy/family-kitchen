@@ -5,7 +5,10 @@
 - Ingredients that a recipe lists but the shopping list doesn't know about are pointed out, with **Add it** and **Not
   needed**. Ingredients can be added to and taken off any recipe, new ones included.
 - **Check before you shop** on the Groceries page, for the dinners you picked.
+- Photos: add one to a recipe from a phone or computer. They show on the recipe, on the picked dinner and in the list, and are
+  kept in Home Assistant's own picture storage, so its backups include them.
 - Picked dinners can be shown on the family calendar, such as Family Hub's. Off until you choose a list.
+- A second message inside an open recipe shows again (it could be lost after the recipe refreshed).
 
 ## 0.2.2
 
