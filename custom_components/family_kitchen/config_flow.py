@@ -7,10 +7,17 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
-from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig, NumberSelector, NumberSelectorConfig, NumberSelectorMode
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+)
 import voluptuous as vol
 
-from .const import CODE_ALPHABET, CODE_LENGTH, CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN, NAME
+from .const import CODE_ALPHABET, CODE_LENGTH, CONF_AI_CHANGES, CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN, NAME
 
 
 class FamilyKitchenConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -33,10 +40,10 @@ class FamilyKitchenConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class FamilyKitchenOptions(OptionsFlow):
-    """Where picked dinners are shown."""
+    """Where picked dinners are shown, and what AI apps may do."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Choose the meal plan list and the row dinners go in."""
+        """Show the choices."""
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         now = self.config_entry.options
@@ -48,6 +55,7 @@ class FamilyKitchenOptions(OptionsFlow):
                     vol.Required(CONF_MEAL_ROW, default=now.get(CONF_MEAL_ROW, DEFAULT_MEAL_ROW)): NumberSelector(
                         NumberSelectorConfig(min=1, max=10, step=1, mode=NumberSelectorMode.BOX)
                     ),
+                    vol.Required(CONF_AI_CHANGES, default=now.get(CONF_AI_CHANGES, False)): BooleanSelector(),
                 }
             ),
         )

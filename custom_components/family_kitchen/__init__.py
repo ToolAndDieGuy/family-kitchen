@@ -14,7 +14,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import websocket_api
 from .calendar_bridge import CalendarBridge
-from .const import CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN
+from .const import CONF_AI_CHANGES, CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN
 from .data import ConnectionLog, FamilyKitchenConfigEntry, Runtime
 from .llm_api import FamilyKitchenAPI
 from .store import Kitchen
@@ -41,7 +41,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FamilyKitchenConfigEntry
     await kitchen.async_load()
     log = ConnectionLog(code=entry.data[CONF_CODE])
     entry.runtime_data = Runtime(kitchen, log)
-    entry.async_on_unload(llm.async_register_api(hass, FamilyKitchenAPI(hass, log)))
+    entry.async_on_unload(llm.async_register_api(hass, FamilyKitchenAPI(hass, log, kitchen, entry.options.get(CONF_AI_CHANGES, False))))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     bridge = CalendarBridge(hass, kitchen, entry.options.get(CONF_CALENDAR), int(entry.options.get(CONF_MEAL_ROW, DEFAULT_MEAL_ROW)) - 1)
     entry.async_on_unload(bridge.async_start())

@@ -12,12 +12,13 @@ _VULGAR = {"¼": 0.25, "½": 0.5, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3, "⅛":
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "half": 0.5}
 
 # Teaspoons for volume, ounces for weight.
-VOLUME = {"tsp": 1.0, "tbsp": 3.0, "cup": 48.0, "ml": 0.202884, "l": 202.884, "quart": 192.0, "pint": 96.0}
+VOLUME = {"tsp": 1.0, "tbsp": 3.0, "cup": 48.0, "ml": 0.202884, "l": 202.884, "quart": 192.0, "pint": 96.0, "gallon": 768.0, "floz": 6.0}
 WEIGHT = {"oz": 1.0, "lb": 16.0, "g": 0.035274, "kg": 35.274}
 _ALIASES = {
     "teaspoon": "tsp", "teaspoons": "tsp", "tsp": "tsp",
     "tablespoon": "tbsp", "tablespoons": "tbsp", "tbsp": "tbsp", "tbs": "tbsp",
-    "cup": "cup", "cups": "cup", "quart": "quart", "quarts": "quart", "pint": "pint", "pints": "pint",
+    "cup": "cup", "cups": "cup", "quart": "quart", "quarts": "quart", "pint": "pint", "pints": "pint", "qt": "quart", "pt": "pint",
+    "gallon": "gallon", "gallons": "gallon", "gal": "gallon", "floz": "floz",
     "ounce": "oz", "ounces": "oz", "oz": "oz", "pound": "lb", "pounds": "lb", "lb": "lb", "lbs": "lb",
     "gram": "g", "grams": "g", "g": "g", "kg": "kg", "ml": "ml", "l": "l",
     "clove": "clove", "cloves": "clove", "stalk": "stalk", "stalks": "stalk", "rib": "stalk", "ribs": "stalk", "scoop": "scoop",
@@ -96,6 +97,20 @@ def check_wording(text: str | None, qty: float | None, unit: str | None) -> str 
     if re.search(r"\bplus\b", text, re.I) and qty >= same[0][0]:
         return None
     return f"{plain(same[0][0] * (counts[0] if each else 1))} {unit}"
+
+
+def from_wording(text: str, unit: str) -> float | None:
+    """The amount a wording gives, in this unit, when it can only be read one way."""
+    found = amounts(text)
+    if len(found) != 1:
+        return None
+    _, high, written = found[0]
+    if not written:
+        # "2 eggs" and "2 garlic cloves" count things. "2 cans of beans" isn't 2 oz, and "2 dozen" isn't 2.
+        counted = unit == "count" or (unit in ("clove", "stalk", "scoop") and re.search(rf"\b{unit}s?\b", text, re.I))
+        return high if counted and "dozen" not in text.lower() else None
+    value = convert(high, written, unit)
+    return None if value is None else round(value, 3)
 
 
 def plain(value: float) -> str:

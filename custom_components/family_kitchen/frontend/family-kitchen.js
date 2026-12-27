@@ -123,6 +123,11 @@ button:disabled { opacity: .45; cursor: default; }
 .entry.pic { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 0 14px; align-items: center; }
 .entry img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; }
 
+/* The store cart */
+.cart li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.cart li b { font-weight: 500; }
+.cart li:last-child { border: 0; }
+
 /* Dialog */
 dialog { border: 0; padding: 0; width: min(980px, 96vw); max-height: 92dvh; border-radius: 16px; background: var(--card-background-color, #fff); color: var(--primary-text-color); overflow: auto; overscroll-behavior: contain; }
 dialog::backdrop { background: rgba(0,0,0,.55); }
@@ -388,6 +393,18 @@ class KitchenCard extends HTMLElement {
     if (f === "name") this.dialog.querySelector(".picks").innerHTML = this._picks();
     if (f === "unit") this.dialog.querySelectorAll("[data-unit]").forEach((x) => { x.textContent = this._unit(); });
   }
+  do_reviewok({ id }) { this.call("review", { recipe: id, action: "ok" }); }
+  async do_reviewundo({ id, gone }) {
+    const { ok } = await this.call("review", { recipe: id, action: "undo" });
+    if (!ok) return;
+    if (gone) this.dialog.close();
+    this.toast(gone ? "Recipe removed." : "The old version is back.");
+  }
+  _review(id, v) {
+    const when = new Date(v.at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return `<div class="note" style="margin:16px 0 0"><h2>${esc(v.by)} ${v.new ? "added" : "changed"} this on ${when}</h2>${v.new && !v.what.length ? `<p>Compare it with the original before you cook or shop from it.</p>` : `<ul>${v.what.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`}
+      <div class="acts" style="margin-top:0"><button class="btn small" data-do="reviewok" data-id="${id}">Looks right</button><button class="btn small" data-do="reviewundo" data-id="${id}" data-gone="${v.new ? "1" : ""}">${v.new ? "Remove this recipe" : "Undo the changes"}</button></div></div>`;
+  }
   _unit() { return this.form.unit === "count" ? "" : `, in ${this.form.unit}`; }
   _picks() {
     const typed = this.form.name.trim(), words = typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -447,6 +464,7 @@ class KitchenCard extends HTMLElement {
       ${this._img(r.photo, "original", "photo")}<p class="sub">${esc(facts)}</p>
       ${r.about ? `<p style="margin-top:8px;max-width:70ch">${esc(r.about)}</p>` : ""}
       ${r.history?.cooked ? `<p class="sub">Cooked ${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}” ${v > 1 ? v + " times" : ""}`).join("")}</p>` : ""}
+      ${r.review ? this._review(id, r.review) : ""}
       ${r.servings ? "" : `<div class="note warn" style="margin:16px 0 0"><h2>How many does this serve?</h2><p>Its ingredients can't go on the shopping list until this is filled in.</p><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings" data-set="servings_of" data-id="${id}"><button class="btn">Save</button></div></div>`}
       ${r.missing.length ? `<div class="note warn" style="margin:16px 0 0"><h2>${count(r.missing.length, "ingredient")} won't be bought</h2><p>The recipe lists ${r.missing.length === 1 ? "it" : "them"}, but the shopping list doesn't know about ${r.missing.length === 1 ? "it" : "them"} yet.</p><ul>${r.missing.map((m) => `<li class="step"><span style="flex:1 1 220px">${esc(m.text)}</span><button class="btn small" data-do="addline" data-id="${id}" data-text="${esc(m.text)}" data-name="${esc(m.name)}" data-ingredient="${m.ingredient || ""}" data-unit="${esc(m.unit)}" data-qty="${m.qty ?? ""}">Add it</button><button class="btn small" data-do="ignore" data-id="${id}" data-text="${esc(m.text)}">Not needed</button></li>`).join("")}</ul></div>` : ""}
       ${this.form && !this.edit ? this._form() : ""}
@@ -476,6 +494,7 @@ class DinnersCard extends KitchenCard {
     const opened = new Set([...this.page.querySelectorAll("details[open]")].map((d) => d.dataset.day));
     this.page.innerHTML = `<div class="top"><h1>Dinners, ${shortDate(v.week)} to ${shortDate(addDays(v.week, 6))}</h1>
       <span class="sub">${nights === 7 ? "Every night is planned" : `${count(7 - nights, "night")} still open`}</span>
+      ${isCurrent && v.next_week_ideas ? `<button class="btn" data-do="week" data-week="${next}">Look at next week (${count(v.next_week_ideas, "idea")})</button>` : ""}
       ${isCurrent ? "" : `<button class="btn" data-do="week" data-week="">Back to the current plan</button>`}
       ${isCurrent && v.calendar_week >= next ? `<button class="btn go" data-do="newweek" data-week="${v.calendar_week}">Start the week of ${shortDate(v.calendar_week)}</button>` : isCurrent && v.shopping_week <= v.calendar_week ? `<button class="btn" data-do="newweek" data-week="${next}">Start next week</button>` : ""}</div>
       ${v.calendar.error ? `<div class="note warn"><p>${esc(v.calendar.error)}</p></div>` : ""}
@@ -549,12 +568,26 @@ class GroceriesCard extends KitchenCard {
     this.page.innerHTML = `<div class="top"><h1>${count(l.buy.length, "thing")} to buy for ${count(l.meals.length, "dinner")}</h1><span class="sub">Week of ${shortDate(v.week)}</span>
       ${a && !stale ? `<button class="btn" data-do="withdraw">Take back approval</button>` : `<button class="btn go" data-do="approve" data-seen="${l.fingerprint}" ${l.problems.length || !l.buy.length ? "disabled" : ""}>${stale ? "Approve the changes" : "Approve this list"}</button>`}</div>
       ${l.problems.length ? `<div class="note bad"><h2>Fix ${l.problems.length === 1 ? "this" : "these"} before approving</h2><ul>${l.problems.map((p) => `<li><b>${esc(p.title)}</b>${p.day ? `, ${LONG[p.day]}` : ""}: ${esc(p.text)}${p.recipe ? ` <button class="linkish" data-do="recipe" data-id="${p.recipe}">Open the recipe</button>` : ""}</li>`).join("")}</ul></div>` : ""}
-      ${l.notices.length ? `<div class="note warn"><h2>Check before you shop</h2><ul>${l.notices.map((x) => `<li><b>${esc(x.title)}</b>, ${LONG[x.day]}: ${esc([x.missing.length && `${x.missing.join("; ")} ${x.missing.length === 1 ? "isn't" : "aren't"} on this list.`, ...x.amounts].filter(Boolean).join(" "))} <button class="linkish" data-do="recipe" data-id="${x.recipe}">Open the recipe</button></li>`).join("")}</ul></div>` : ""}
+      ${l.notices.length ? `<div class="note warn"><h2>Check before you shop</h2><ul>${l.notices.map((x) => `<li><b>${esc(x.title)}</b>, ${LONG[x.day]}: ${esc([x.review && `${x.review.by} ${x.review.new ? "added" : "changed"} this recipe and nobody has checked it yet.`, x.missing.length && `${x.missing.join("; ")} ${x.missing.length === 1 ? "isn't" : "aren't"} on this list.`, ...x.amounts].filter(Boolean).join(" "))} <button class="linkish" data-do="recipe" data-id="${x.recipe}">Open the recipe</button></li>`).join("")}</ul></div>` : ""}
       ${a ? (stale ? `<div class="note warn"><h2>Changed since ${esc(a.by)} approved it ${when}</h2><ul>${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note"><h2>Approved by ${esc(a.by)}, ${when}</h2></div>`) : ""}
+      ${v.cart ? this._cart(v.cart) : ""}
       ${l.buy.length ? `<div class="aisles">${[...aisles].map(([name, items]) => `<section class="aisle"><h2>${esc(name)}</h2><ul>${items.map((x) => this._item(x)).join("")}</ul></section>`).join("")}</div>` : `<p class="sub">Pick some dinners and their ingredients show up here.</p>`}
       ${staples.length || rest.length ? `<h2 class="sec" style="margin-top:12px">Already in the house?</h2><p class="sub" style="padding:8px 0">These dinners also use the things below. Untick anything you're out of and it goes on the list.</p>
       <div class="aisles"><ul>${[...rest, ...staples].map((x) => this._item(x)).join("")}</ul></div>` : ""}`;
   }
+  _cart(c) {
+    const when = new Date(c.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+    const off = c.lines.filter((x) => x.status !== "ok"), sizes = c.lines.filter((x) => x.learn && !x.learned && !off.includes(x));
+    if (c.old) return `<div class="note warn"><h2>The cart was filled from an earlier list</h2><p>${esc(c.by)} checked it ${when}, and the list has changed since. Have it checked again before you order.</p></div>`;
+    const keep = (x) => x.learn && !x.learned ? `<button class="linkish" data-do="learn" data-id="${x.ingredient}">Use this size from next week on</button>` : "";
+    const row = (x) => `<li><b>${esc(x.name)}</b>: ${esc(x.text)}${x.got ? `<p class="sub">In the cart: ${esc(x.got)}. List: ${esc(x.asked)}.</p>` : `<p class="sub">List: ${esc(x.asked)}.</p>`}${x.note ? `<p class="sub">${esc(c.by)}: ${esc(x.note)}</p>` : ""}${keep(x)}</li>`;
+    return `<div class="note cart ${off.length || c.extras.length ? "warn" : ""}"><h2>${off.length ? `${count(off.length, "thing")} in the store cart to look at` : c.extras.length ? "The store cart covers the list, with something extra" : "The store cart covers the whole list"}</h2>
+      <p class="sub">${esc(c.by)} reported the cart ${when}. ${c.lines.length - off.length} of ${c.lines.length} match.</p>
+      ${off.length ? `<ul>${off.map(row).join("")}</ul>` : ""}
+      ${c.extras.length ? `<p style="margin-top:10px">Not on the list: ${esc(c.extras.map((x) => x.got).join("; "))}</p>` : ""}
+      ${sizes.length ? `<details class="opts"><summary>${count(sizes.length, "package is", "packages are")} a different size than the list expected</summary><ul>${sizes.map((x) => `<li><b>${esc(x.name)}</b>: ${esc(x.learn.package)}, the list expected ${esc(x.asked.replace(/^[^×]*× /, ""))}. ${keep(x)}</li>`).join("")}</ul></details>` : ""}</div>`;
+  }
+  do_learn({ id }) { this.call("learn_size", { week: this.view.week, ingredient: id }); }
   _item(x) {
     const covered = !x.have_it && !x.packages;
     const open = this.expanded.has(x.ingredient);
@@ -581,7 +614,7 @@ class RecipesCard extends KitchenCard {
   constructor() { super(); this.find = ""; this.filter = { tier: null, meal: "Dinner", effort: null }; }
   draw() {
     if (!this.page.querySelector("#find")) {
-      this.page.innerHTML = `<div class="top"><h1>Recipes</h1><input class="field find" id="find" type="search" placeholder="Search by name or ingredient" aria-label="Search by name or ingredient" value="${esc(this.find)}"></div><div class="chips" id="chips"></div><div id="book"></div>`;
+      this.page.innerHTML = `<div class="top"><h1>Recipes</h1><input class="field find" id="find" type="search" placeholder="Search by name or ingredient" aria-label="Search by name or ingredient" value="${esc(this.find)}"></div><div id="look"></div><div class="chips" id="chips"></div><div id="book"></div>`;
       this.page.querySelector("#find").addEventListener("input", (e) => { this.find = e.target.value; this._list(); });
     }
     this._list();
@@ -589,6 +622,8 @@ class RecipesCard extends KitchenCard {
   _list() {
     const f = this.filter, chip = (k, v, t = v) => `<button class="btn small ${f[k] === v ? "on" : ""}" aria-pressed="${f[k] === v}" data-do="filter" data-k="${k}" data-v="${v}">${t}</button>`;
     this.page.querySelector("#chips").innerHTML = ["Dinner", "Breakfast", "Lunch", "Snack", "Drink"].map((m) => chip("meal", m)).join("") + chip("tier", "Favorites") + chip("tier", "To try") + EFFORTS.map((e) => chip("effort", e, `${e} effort`)).join("");
+    const fresh = this.view.recipes.filter((r) => r.review);
+    this.page.querySelector("#look").innerHTML = fresh.length ? `<div class="note"><h2>${count(fresh.length, "recipe")} to look over</h2><ul>${fresh.map((r) => `<li><button class="linkish" data-do="recipe" data-id="${r.id}">${esc(r.name)}</button> <span class="sub">${r.review.new ? "added" : "changed"} by ${esc(r.review.by)}</span></li>`).join("")}</ul></div>` : "";
     const words = this.find.toLowerCase().split(/\s+/).filter(Boolean);
     // A search looks everywhere, whatever meal is chosen.
     const found = this.view.recipes.filter((r) => (words.length || !f.meal || r.meal_types.includes(f.meal)) && (!f.tier || r.tier === f.tier) && (!f.effort || r.effort === f.effort)

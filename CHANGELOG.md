@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- AI apps can read the week's dinners, recipes, ingredients and the approved list.
+- With **Let AI apps make changes** on (it starts off), they can add and correct recipes, suggest dinners and report the
+  store cart. Picking dinners, approving the list, deleting recipes and choosing Favorites stay with people.
+- Recipes added or changed by an AI app are marked until someone has looked at them, and can be undone or removed.
+- The Groceries page checks the reported cart against the approved list: too little, too much, missing, replaced, or not
+  on the list. The size that was in the cart can be kept for later weeks.
+- **Look at next week** on the Dinners page, once there are ideas for it.
+
 ## 0.3.0
 
 - Ingredients that a recipe lists but the shopping list doesn't know about are pointed out, with **Add it** and **Not

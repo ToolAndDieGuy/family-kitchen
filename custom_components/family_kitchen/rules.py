@@ -283,8 +283,12 @@ def start_week(data: Data, week: str, new_id: Any) -> list[str]:
         # The old row stays as a record, but must never be moved a second time.
         meal["moved_to"] = week
         moved.append(meal["title"])
+    bought = {line["ingredient"] for line in (data["approvals"].get(old) or {"list": {"buy": []}})["list"]["buy"]}
     for item in data["ingredients"].values():
-        item["have_it"] = bool(item.get("staple"))
+        # A new staple isn't in the house until it has been bought once.
+        if item["id"] in bought:
+            item.pop("first_time", None)
+        item["have_it"] = bool(item.get("staple")) and not item.get("first_time")
         # Last week's amount was there to be cooked. Keeping it would buy too little.
         item["had"] = item.get("on_hand")
         item["on_hand"] = None

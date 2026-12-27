@@ -95,9 +95,11 @@ async def main():
         check("initialize", st == 200 and "result" in b, st)
         st, b = await rpc(P, claude, "tools/list")
         tools = b["result"]["tools"]
-        check("only the kitchen tool is offered", [t["name"] for t in tools] == ["check_connection"], [t["name"] for t in tools])
+        names = [t["name"] for t in tools]
+        reads = ["check_connection", "get_plan", "find_recipes", "get_recipe", "find_ingredients", "get_shopping_list"]
+        check("only the reading tools are offered until changes are allowed", names == reads, names)
         print("     ", json.dumps(tools[0]))
-        check("marked read-only", tools[0]["annotations"]["readOnlyHint"] is True and tools[0]["annotations"]["destructiveHint"] is False)
+        check("marked read-only", all(t["annotations"]["readOnlyHint"] and not t["annotations"]["destructiveHint"] for t in tools))
         st, b = await rpc(P, claude, "tools/call", {"name": "check_connection", "arguments": {}})
         res = json.loads(b["result"]["content"][0]["text"])
         print("     ", res)

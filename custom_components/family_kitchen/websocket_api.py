@@ -2,7 +2,7 @@
 
 Any logged-in person can plan dinners and approve the list. Loading and saving
 the whole kitchen is for administrators. AI apps can't reach these commands:
-they only get the tools in llm_api.py.
+they only get the tools in llm_api.py, which can't pick, approve or delete.
 """
 
 from __future__ import annotations
@@ -244,6 +244,18 @@ def ws_ignore_missing(kitchen: Kitchen, connection: Connection, msg: Message) ->
     kitchen.ignore_missing(msg["recipe"], msg["wording"])
 
 
+@_command({vol.Required("type"): "family_kitchen/review", vol.Required("recipe"): ID, vol.Required("action"): vol.In(("ok", "undo"))})
+def ws_review(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Settle a recipe an AI app added or changed."""
+    kitchen.review(msg["recipe"], msg["action"])
+
+
+@_command({vol.Required("type"): "family_kitchen/learn_size", vol.Required("week"): _week, vol.Required("ingredient"): ID})
+def ws_learn_size(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Keep the package size that was in the cart."""
+    kitchen.learn_size(msg["week"], msg["ingredient"])
+
+
 @_command({vol.Required("type"): "family_kitchen/import", vol.Required("file"): dict, vol.Optional("replace", default=False): bool}, admin=True)
 def ws_import(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     """Load a kitchen file."""
@@ -275,6 +287,8 @@ def async_register(hass: HomeAssistant) -> None:
         ws_add_line,
         ws_remove_line,
         ws_ignore_missing,
+        ws_review,
+        ws_learn_size,
         ws_import,
         ws_export,
     ):

@@ -207,3 +207,90 @@ def test_dinners_for_the_calendar():
     }
     data["meals"]["side"] = meal("side", "Salad", day="Sun", added=True)
     assert rules.dinners_by_day(data, WEEK)["2026-12-27"]["title"] in ("Ziti + Salad", "Salad + Ziti")
+
+
+# The store cart
+
+cart = importlib.import_module("fk.cart")
+
+
+@pytest.mark.parametrize(
+    ("label", "unit", "usual", "usual_holds", "expected"),
+    [
+        ("12 oz", "cup", "16 oz box (about 2.5 cups)", 2.5, 1.875),  # by comparing with the usual package
+        ("32 fl oz", "cup", "32 oz bottle (4 cups)", 4, 4),
+        ("32 fl oz", "oz", "32 oz carton", 32, 32),
+        ("4 pack, 4 oz each", "oz", "16 oz", 16, 16),
+        ("4 x 4 oz", "oz", "8 oz", 8, 16),
+        ("1 dozen", "count", "12 ct", 12, 12),
+        ("half gallon", "cup", "64 oz bottle", 8, 8),
+        ("each", "clove", "1 head (about 10 cloves)", 10, 10),
+        ("8 oz", "count", "8 oz tub (2 balls)", 2, 2),
+        ("per lb", "lb", "1 lb pack", 1, 1),
+        ("Family size", "oz", "8 oz bag", 8, None),  # never a guess
+        ("each", "oz", "8 oz bag", 8, None),
+    ],
+)
+def test_package_label(label, unit, usual, usual_holds, expected):
+    found = cart.package_holds(label, unit, usual, usual_holds)
+    assert found is None if expected is None else found == pytest.approx(expected, rel=0.02)
+
+
+def wanted(name="Spinach", need=7.0, packages=2, size=5.0, unit="oz", package="5 oz bag", on_hand=None):
+    return {"ingredient": name.lower(), "name": name, "need": need, "packages": packages, "package_size": size, "package": package, "unit": unit, "on_hand": on_hand}
+
+
+def put(count, size="5 oz", item="Spinach", **extra):
+    return {"item": item, "product": f"Meijer {item}", "size": size, "count": count, **extra}
+
+
+@pytest.mark.parametrize(
+    ("products", "status"),
+    [
+        ([put(2)], "ok"),
+        ([put(1)], "short"),
+        ([put(3)], "over"),
+        ([put(0)], "missing"),
+        ([], "missing"),
+        ([put(1, "10 oz")], "ok"),  # one bigger bag does it
+        ([put(2, "10 oz")], "over"),
+        ([put(1, "6 oz"), put(1, "5 oz")], "ok"),
+        ([put(1, "16 oz"), put(1, "5 oz")], "over"),
+        ([put(1, "5 lb")], "over"),  # a pound where an ounce was meant
+        ([put(2, "Large bag")], "size"),
+        ([put(2, substitute=True)], "swap"),
+        ([put(1, substitute=True)], "short"),  # a substitute still has to be enough
+    ],
+)
+def test_cart_line(products, status):
+    assert cart.check({"buy": [wanted()]}, products)["lines"][0]["status"] == status
+
+
+def test_cart_counts_what_is_in_the_house_and_names_extras():
+    out = cart.check({"buy": [wanted(on_hand=3)]}, [put(1), put(1, "12 oz", item="Cookies")])
+    assert out["lines"][0]["status"] == "ok"
+    assert [x["name"] for x in out["extras"]] == ["Cookies"]
+
+
+def test_cart_offers_the_real_package_size():
+    line = cart.check({"buy": [wanted()]}, [put(2, "6 oz")])["lines"][0]
+    assert (line["status"], line["learn"]) == ("ok", {"package": "6 oz", "package_size": 6})
+    assert cart.check({"buy": [wanted()]}, [put(2)])["lines"][0]["learn"] is None
+
+
+@pytest.mark.parametrize(
+    ("text", "unit", "expected"),
+    [("2 cups flour", "cup", 2), ("1 lb beef", "oz", 16), ("3 tsp salt", "tbsp", 1), ("2 eggs", "count", 2), ("2 cans beans", "oz", None), ("1 cup flour", "oz", None), ("2 cans (15 oz) beans", "oz", None), ("1 to 2 tbsp oil", "tbsp", 2), ("2 garlic cloves, minced", "clove", 2), ("2 heads garlic", "clove", None), ("2 dozen eggs", "count", None)],
+)
+def test_amount_from_wording(text, unit, expected):
+    assert quantity.from_wording(text, unit) == expected
+
+
+@pytest.mark.parametrize(("approved", "in_the_house"), [(False, False), (True, True)])
+def test_a_new_staple_is_bought_before_it_is_assumed(approved, in_the_house):
+    data = kitchen([item("zaatar", "tsp", 20, staple=True, first_time=True), item("oil", staple=True)], [recipe("a", 4, ("zaatar", 2, "2 tsp zaatar"))], [meal("m", "a")])
+    if approved:
+        data["approvals"][WEEK] = {"list": rules.shopping_list(data, WEEK)}
+    rules.start_week(data, rules.next_week(WEEK), lambda: "x")
+    assert data["ingredients"]["zaatar"]["have_it"] is in_the_house
+    assert data["ingredients"]["oil"]["have_it"] is True

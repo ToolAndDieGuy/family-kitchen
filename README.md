@@ -30,9 +30,23 @@ changed, and a day that already has a dinner there keeps it. Clearing the list r
 
 ## AI apps
 
-This version still offers AI apps only the read-only `check_connection` tool, at `/api/mcp/family_kitchen`. An app
-connected there can't see or change recipes, dinners or the list. Home Assistant requires an administrator login for
-that address, so give the app its own user. Deleting that user cuts the app off at once.
+An app such as Claude connects at `/api/mcp/family_kitchen`. At first it can only read: the week's dinners, recipes,
+ingredients and the approved list. Turn on **Let AI apps make changes** under **Settings → Devices & services → Family
+Kitchen → Configure** and it can also:
+
+- **Add a recipe**, always to "To try". Home Assistant turns the recipe's wording into shopping amounts where it can,
+  and says what doesn't add up.
+- **Correct a recipe.** You see what changed and can undo it.
+- **Suggest dinners**, up to three options a day. Dinners you picked are left alone.
+- **Report the store cart.** It passes on the products, sizes and counts from the store's page. Home Assistant works out
+  what is short, missing, too much or replaced, and shows it on the Groceries page.
+
+It has no tool to pick a dinner, approve a list, delete a recipe, make one a Favorite, tick off the pantry or control a
+device. The shopping list is only given out while an approval stands: if the list changes, it has to be approved again.
+New and changed recipes are marked until someone taps **Looks right**.
+
+Home Assistant requires an administrator login for that address, so give the app its own user. The limits above are those
+of this address, not of the login: keep that login for this connection only. Deleting the user cuts the app off at once.
 
 ## Requirements
 
