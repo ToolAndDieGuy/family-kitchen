@@ -8,6 +8,8 @@
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const LONG = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
 const EFFORTS = ["Low", "Medium", "High"];
+const UNIT_NAMES = [["count", "count (each)"], ["oz", "oz"], ["lb", "lb"], ["cup", "cup"], ["tbsp", "tbsp"], ["tsp", "tsp"], ["clove", "clove"], ["stalk", "stalk"], ["scoop", "scoop"]];
+const AISLES = ["Produce", "Meat", "Dairy & eggs", "Bakery", "Pasta & grains", "Jars & cans", "Sauces & oils", "Spices & baking", "Frozen", "Drinks"];
 const RATINGS = ["Make again", "Fine", "Skip it"];
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -101,6 +103,16 @@ button:disabled { opacity: .45; cursor: default; }
 .entry b { font-weight: 500; font-size: 18px; line-height: 1.25; display: block; }
 .entry span { color: var(--soft); font-size: 15px; }
 .entry .flag { color: var(--warn); }
+
+/* Adding an ingredient */
+.form { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 14px; }
+.form h3 { font-size: 18px; font-weight: 500; }
+.form label { display: block; margin-top: 12px; color: var(--soft); font-size: 15px; }
+.form .field { display: block; width: 100%; margin-top: 4px; font-size: 16px; }
+.form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.form .check { display: flex; align-items: center; gap: 10px; min-height: 48px; color: inherit; }
+.form .check input { width: 24px; height: 24px; accent-color: var(--pick); }
+.picks button { display: block; width: 100%; min-height: 48px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
 
 /* Dialog */
 dialog { border: 0; padding: 0; width: min(980px, 96vw); max-height: 92dvh; border-radius: 16px; background: var(--card-background-color, #fff); color: var(--primary-text-color); overflow: auto; overscroll-behavior: contain; }
@@ -202,7 +214,8 @@ class KitchenCard extends HTMLElement {
     this.week = null;
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
-    this.dialog.addEventListener("close", () => { this.open = null; this.dialog.innerHTML = ""; });
+    this.shadowRoot.addEventListener("input", (e) => this._input(e));
+    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this.dialog.innerHTML = ""; });
   }
   setConfig(config) { this.config = config || {}; }
   getCardSize() { return 12; }
@@ -241,7 +254,8 @@ class KitchenCard extends HTMLElement {
     if (!this.view) { this.page.innerHTML = `<p class="sub">Loading…</p>`; return; }
     if (!this.view.recipes.length) { this.page.innerHTML = this._nothing(); return; }
     this.draw();
-    if (this.open) this._refresh();
+    // Someone filling in a form keeps it, whatever changes on another screen.
+    if (this.open && !this.form) this._refresh();
   }
   _nothing() {
     return `<div class="top"><h1>No recipes here yet</h1></div>${this.view.admin
@@ -301,8 +315,62 @@ class KitchenCard extends HTMLElement {
   }
   do_close() { this.dialog.close(); }
 
-  do_recipe({ id }) { this.day = null; this.edit = false; this.show(() => this._recipe(id)); }
-  do_edit() { this.edit = !this.edit; this._refresh(); }
+  do_recipe({ id }) { this.form = null; this.edit = false; this.show(() => this._recipe(id)); }
+  do_edit() { this.edit = !this.edit; this.form = null; this._refresh(); }
+
+  /* Adding an ingredient: find it, or describe a new one. */
+  async do_addline({ id, text, name, ingredient, unit, qty }) {
+    const { ok, result } = await this.call("ingredients");
+    if (!ok) return;
+    this.items = result;
+    this.form = { recipe: id, wording: text || "", name: name || "", ingredient: ingredient || null, unit: unit || "count", qty: qty || "", isnew: false, category: "Spices & baking", size: "", package: "", staple: false };
+    await this._refresh();
+    this.dialog.querySelector(".form")?.scrollIntoView({ block: "nearest" });
+    this.dialog.querySelector(`[data-f="${this.form.ingredient ? "qty" : "name"}"]`)?.focus();
+  }
+  _input(e) {
+    const f = e.target.dataset?.f;
+    if (!f || !this.form) return;
+    this.form[f] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+    if (f === "name") this.dialog.querySelector(".picks").innerHTML = this._picks();
+    if (f === "unit") this.dialog.querySelectorAll("[data-unit]").forEach((x) => { x.textContent = this._unit(); });
+  }
+  _unit() { return this.form.unit === "count" ? "" : `, in ${this.form.unit}`; }
+  _picks() {
+    const typed = this.form.name.trim(), words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return "";
+    const hits = this.items.filter((i) => words.every((w) => i.name.toLowerCase().includes(w)));
+    const some = hits.length ? hits : this.items.filter((i) => words.some((w) => w.length > 3 && i.name.toLowerCase().includes(w)));
+    const list = some.slice(0, 5).map((i) => `<button data-do="pickitem" data-id="${i.id}">${esc(i.name)} <span class="sub">${esc(i.package || "")}</span></button>`).join("");
+    const fresh = this.items.some((i) => i.name.toLowerCase() === typed.toLowerCase()) ? "" : `<button data-do="newitem">Add “${esc(typed)}” as a new ingredient</button>`;
+    return hits.length ? list + fresh : fresh + list;
+  }
+  do_pickitem({ id }) { const i = this.items.find((x) => x.id === id); Object.assign(this.form, { ingredient: id, name: i.name, qty: i.unit === this.form.unit ? this.form.qty : "", unit: i.unit, isnew: false }); this._refresh(); }
+  do_newitem() { this.form.isnew = true; this.form.name = this.form.name.trim(); this._refresh(); }
+  do_otheritem() { Object.assign(this.form, { ingredient: null, isnew: false }); this._refresh(); }
+  do_cancelform() { this.form = null; this._refresh(); }
+  async do_saveline() {
+    const f = this.form, qty = Number(f.qty), size = Number(f.size);
+    if (!(qty > 0)) { this.toast("Fill in how much the recipe uses."); return; }
+    if (f.isnew && !(size > 0)) { this.toast("Fill in how much one package holds."); return; }
+    const { ok } = await this.call("add_line", { recipe: f.recipe, qty, wording: f.wording,
+      ...(f.isnew ? { new: { name: f.name, category: f.category, unit: f.unit, package_size: size, package: f.package, staple: f.staple } } : { ingredient: f.ingredient }) });
+    if (ok) { this.form = null; await this._refresh(); this.toast(`${f.name} will be on the list when you plan this.`); }
+  }
+  do_removeline({ id, line, ingredient }) { this.call("remove_line", { recipe: id, line: Number(line), ingredient: ingredient || null }); }
+  do_ignore({ id, text }) { this.call("ignore_missing", { recipe: id, wording: text }); }
+  _form() {
+    const f = this.form, ready = f.ingredient || f.isnew;
+    const field = (k, label, extra = "", unit = false) => `<label>${label}${unit ? `<span data-unit>${esc(this._unit())}</span>` : ""}<input class="field" data-f="${k}" value="${esc(f[k])}" ${extra}></label>`;
+    const number = 'type="number" inputmode="decimal" min="0" step="any"';
+    const choose = (k, label, options) => `<label>${label}<select class="field" data-f="${k}">${options.map(([v, t]) => `<option value="${esc(v)}" ${f[k] === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+    return `<div class="form"><h3>${ready ? `Add ${esc(f.name)}` : "Which ingredient is it?"}</h3>${f.wording ? `<p class="sub">The recipe says “${esc(f.wording)}”</p>` : ""}
+      ${ready ? `<button class="linkish" data-do="otheritem">Choose a different ingredient</button>` : `${field("name", "Search, or type a new name", 'autocomplete="off"')}<div class="picks">${this._picks()}</div>`}
+      ${f.isnew ? `<div class="pair">${choose("unit", "Measured in", UNIT_NAMES)}${choose("category", "Aisle", AISLES.map((a) => [a, a]))}</div>` : ""}
+      ${ready ? field("qty", "The recipe uses", number, true) : ""}
+      ${f.isnew ? `<div class="pair">${field("size", "One package holds", number, true)}${field("package", "What to pick up", 'placeholder="0.6 oz jar"')}</div><label class="check"><input type="checkbox" data-f="staple" ${f.staple ? "checked" : ""}>We always keep this in the house</label>` : ""}
+      <div class="acts">${ready ? `<button class="btn go" data-do="saveline">Add it</button>` : ""}<button class="btn" data-do="cancelform">Cancel</button></div></div>`;
+  }
   async do_plan({ id, day }) {
     const { ok } = await this.call("add_meal", { recipe: id, week: this.view.week, day });
     if (ok) { this.dialog.close(); this.toast(`Planned for ${LONG[day]}.`); }
@@ -310,8 +378,8 @@ class KitchenCard extends HTMLElement {
   async set_servings_of({ id }, value) { if (value) await this.call("edit_recipe", { recipe: id, changes: { servings: Number(value) } }); }
   do_batch({ id, value }) { this.call("edit_recipe", { recipe: id, changes: { batch: value } }); }
   do_tier({ id, value }) { this.call("edit_recipe", { recipe: id, changes: { tier: value } }); }
-  set_line({ id, line }, value) { if (value) this.call("edit_line", { recipe: id, line: Number(line), qty: Number(value) }); }
-  do_lineok({ id, line }) { this.call("edit_line", { recipe: id, line: Number(line), checked: true }); }
+  set_line({ id, line, ingredient }, value) { if (value) this.call("edit_line", { recipe: id, line: Number(line), ingredient: ingredient || null, qty: Number(value) }); }
+  do_lineok({ id, line, ingredient }) { this.call("edit_line", { recipe: id, line: Number(line), ingredient: ingredient || null, checked: true }); }
 
   async _recipe(id) {
     const { ok, result: r } = await this.call("recipe", { recipe: id });
@@ -319,17 +387,19 @@ class KitchenCard extends HTMLElement {
     const facts = [r.effort && `${r.effort} effort`, !/^not listed/i.test(r.total_time || "") && r.total_time, r.servings ? `Serves ${num(r.servings)}` : null].filter(Boolean).join(", ");
     const n = r.nutrition || {};
     const flagged = new Map(r.warnings.map((w) => [w.line, w.text]));
-    const lines = r.lines.map((l, i) => `<li>${esc(l.as_written || l.name)}${flagged.has(i) ? `<p class="sub">${esc(flagged.get(i))} <button class="linkish" data-do="lineok" data-id="${id}" data-line="${i}">It's right</button></p>` : ""}${this.edit
-      ? `<div class="step"><label class="sub" for="q${i}">Shop for</label><input class="field" id="q${i}" type="number" inputmode="decimal" min="0" step="any" value="${l.qty ?? ""}" data-set="line" data-id="${id}" data-line="${i}"><span class="sub">${esc(l.unit === "count" ? "" : l.unit)} ${esc(l.name)}</span></div>` : ""}</li>`).join("");
+    const lines = r.lines.map((l, i) => `<li>${esc(l.as_written || l.name)}${flagged.has(i) ? `<p class="sub">${esc(flagged.get(i))} <button class="linkish" data-do="lineok" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}">It's right</button></p>` : ""}${this.edit
+      ? `<div class="step"><label class="sub" for="q${i}">Shop for</label><input class="field" id="q${i}" type="number" inputmode="decimal" min="0" step="any" value="${l.qty ?? ""}" data-set="line" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}"><span class="sub">${esc(l.unit === "count" ? "" : l.unit)} ${esc(l.name)}</span><button class="linkish" data-do="removeline" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}" aria-label="Take ${esc(l.name)} off">Take off</button></div>` : ""}</li>`).join("");
     const url = link(r.source_link), notion = link(r.notion_url);
     return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1><button class="btn small" data-do="close">Close</button></header>
       <p class="sub">${esc(facts)}</p>
       ${r.about ? `<p style="margin-top:8px;max-width:70ch">${esc(r.about)}</p>` : ""}
       ${r.history?.cooked ? `<p class="sub">Cooked ${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}” ${v > 1 ? v + " times" : ""}`).join("")}</p>` : ""}
       ${r.servings ? "" : `<div class="note warn" style="margin:16px 0 0"><h2>How many does this serve?</h2><p>Its ingredients can't go on the shopping list until this is filled in.</p><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings" data-set="servings_of" data-id="${id}"><button class="btn">Save</button></div></div>`}
+      ${r.missing.length ? `<div class="note warn" style="margin:16px 0 0"><h2>${count(r.missing.length, "ingredient")} won't be bought</h2><p>The recipe lists ${r.missing.length === 1 ? "it" : "them"}, but the shopping list doesn't know about ${r.missing.length === 1 ? "it" : "them"} yet.</p><ul>${r.missing.map((m) => `<li class="step"><span style="flex:1 1 220px">${esc(m.text)}</span><button class="btn small" data-do="addline" data-id="${id}" data-text="${esc(m.text)}" data-name="${esc(m.name)}" data-ingredient="${m.ingredient || ""}" data-unit="${esc(m.unit)}" data-qty="${m.qty ?? ""}">Add it</button><button class="btn small" data-do="ignore" data-id="${id}" data-text="${esc(m.text)}">Not needed</button></li>`).join("")}</ul></div>` : ""}
+      ${this.form && !this.edit ? this._form() : ""}
       <h2>Cook it in the week of ${shortDate(this.view.week)}</h2>
       <div class="days">${DAYS.map((d) => `<button class="btn" data-do="plan" data-id="${id}" data-day="${d}" aria-label="${LONG[d]}">${d}</button>`).join("")}</div>
-      <div class="two"><section><h2>${this.edit ? "Shopping amounts" : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map(part).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul></section>
+      <div class="two"><section><h2>${this.edit ? "Shopping amounts" : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map(part).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul>${this.edit ? (this.form ? this._form() : `<button class="btn" style="margin-top:14px" data-do="addline" data-id="${id}">Add an ingredient</button>`) : ""}</section>
       <section><h2>Steps</h2>${r.steps.length ? `<ol>${r.steps.map(part).join("")}</ol>` : `<p class="sub">The steps haven't been copied over yet.${notion ? ` <a class="linkish" href="${esc(notion)}" target="_blank" rel="noopener noreferrer">Read them in Notion</a>` : ""}</p>`}
       ${r.notes.length ? `<h2>Notes</h2><ul>${r.notes.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
       ${r.pairs_with ? `<h2>Goes well with</h2><p>${esc(r.pairs_with)}</p>` : ""}
@@ -355,6 +425,8 @@ class DinnersCard extends KitchenCard {
       <span class="sub">${nights === 7 ? "Every night is planned" : `${count(7 - nights, "night")} still open`}</span>
       ${isCurrent ? "" : `<button class="btn" data-do="week" data-week="">Back to the current plan</button>`}
       ${isCurrent && v.calendar_week >= next ? `<button class="btn go" data-do="newweek" data-week="${v.calendar_week}">Start the week of ${shortDate(v.calendar_week)}</button>` : isCurrent && v.shopping_week <= v.calendar_week ? `<button class="btn" data-do="newweek" data-week="${next}">Start next week</button>` : ""}</div>
+      ${v.calendar.error ? `<div class="note warn"><p>${esc(v.calendar.error)}</p></div>` : ""}
+      ${v.calendar.taken.length ? `<div class="note"><p>The family calendar already has a dinner on ${v.calendar.taken.map((t) => `${shortDate(t.date)} (${esc(t.title)})`).join(", ")}, so yours isn't shown there. Remove that one from the calendar to show yours.</p></div>` : ""}
       <div class="week">${DAYS.map((d, i) => this._day(d, addDays(v.week, i), live.filter((m) => m.day === d), opened.has(d))).join("")}</div>`;
   }
   _day(day, date, meals, open) {
@@ -424,6 +496,7 @@ class GroceriesCard extends KitchenCard {
     this.page.innerHTML = `<div class="top"><h1>${count(l.buy.length, "thing")} to buy for ${count(l.meals.length, "dinner")}</h1><span class="sub">Week of ${shortDate(v.week)}</span>
       ${a && !stale ? `<button class="btn" data-do="withdraw">Take back approval</button>` : `<button class="btn go" data-do="approve" data-seen="${l.fingerprint}" ${l.problems.length || !l.buy.length ? "disabled" : ""}>${stale ? "Approve the changes" : "Approve this list"}</button>`}</div>
       ${l.problems.length ? `<div class="note bad"><h2>Fix ${l.problems.length === 1 ? "this" : "these"} before approving</h2><ul>${l.problems.map((p) => `<li><b>${esc(p.title)}</b>${p.day ? `, ${LONG[p.day]}` : ""}: ${esc(p.text)}${p.recipe ? ` <button class="linkish" data-do="recipe" data-id="${p.recipe}">Open the recipe</button>` : ""}</li>`).join("")}</ul></div>` : ""}
+      ${l.notices.length ? `<div class="note warn"><h2>Check before you shop</h2><ul>${l.notices.map((x) => `<li><b>${esc(x.title)}</b>, ${LONG[x.day]}: ${esc([x.missing.length && `${x.missing.join("; ")} ${x.missing.length === 1 ? "isn't" : "aren't"} on this list.`, ...x.amounts].filter(Boolean).join(" "))} <button class="linkish" data-do="recipe" data-id="${x.recipe}">Open the recipe</button></li>`).join("")}</ul></div>` : ""}
       ${a ? (stale ? `<div class="note warn"><h2>Changed since ${esc(a.by)} approved it ${when}</h2><ul>${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note"><h2>Approved by ${esc(a.by)}, ${when}</h2></div>`) : ""}
       ${l.buy.length ? `<div class="aisles">${[...aisles].map(([name, items]) => `<section class="aisle"><h2>${esc(name)}</h2><ul>${items.map((x) => this._item(x)).join("")}</ul></section>`).join("")}</div>` : `<p class="sub">Pick some dinners and their ingredients show up here.</p>`}
       ${staples.length || rest.length ? `<h2 class="sec" style="margin-top:12px">Already in the house?</h2><p class="sub" style="padding:8px 0">These dinners also use the things below. Untick anything you're out of and it goes on the list.</p>
@@ -467,7 +540,7 @@ class RecipesCard extends KitchenCard {
     // A search looks everywhere, whatever meal is chosen.
     const found = this.view.recipes.filter((r) => (words.length || !f.meal || r.meal_types.includes(f.meal)) && (!f.tier || r.tier === f.tier) && (!f.effort || r.effort === f.effort)
       && words.every((w) => (r.name + " " + (r.protein || "") + " " + r.items.join(" ")).toLowerCase().includes(w)));
-    this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry" data-do="recipe" data-id="${r.id}"><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0]].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
+    this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry" data-do="recipe" data-id="${r.id}"><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0]].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.missing ? `<span class="flag"> ${count(r.missing, "ingredient")} to add</span>` : ""}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
     this.page.querySelector("#save")?.remove();
     if (this.view.admin) this.page.insertAdjacentHTML("beforeend", `<div class="acts" id="save"><button class="btn small" data-do="save">Save a copy of everything</button><button class="btn small" data-do="pickfile">Add recipe text from a file</button><input type="file" accept=".json,application/json" hidden data-file></div>`);
   }

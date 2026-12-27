@@ -1,6 +1,9 @@
 {
   "domain": "family_kitchen",
   "name": "Family Kitchen",
+  "after_dependencies": [
+    "todo"
+  ],
   "codeowners": [
     "@ToolAndDieGuy"
   ],
@@ -17,5 +20,5 @@
   "issue_tracker": "https://github.com/ToolAndDieGuy/family-kitchen/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.2"
+  "version": "0.3.0"
 }

@@ -170,3 +170,40 @@ def test_wording(text, qty, unit, ok):
 def test_odd_one_out_between_recipes():
     rows = [("a", 3, "1 cup parmesan", "p"), ("b", 1.5, "1/2 cup parmesan", "p"), ("c", 9, "1 cup parmesan", "p"), ("d", 0.8, "1/4 cup", "p")]
     assert set(quantity.volume_ratios(rows)) == {"c"}
+
+
+def test_missing_ingredients():
+    written = ["# Sauce", "1 tsp dried dill", "2 cups chicken stock", "1/2 tsp salt", "Parsley, for serving", "1 tomato", "1/3 cup half & half", "Raisins (optional)"]
+    lines = ["2 cup chicken broth Chicken broth, low-sodium", "1 tomatoes Tomatoes", "1/3 cup half & half Half and half"]
+    assert quantity.unlisted(written, lines) == ["1 tsp dried dill"]
+    assert quantity.unlisted(written, []) == ["1 tsp dried dill", "2 cups chicken stock", "1 tomato", "1/3 cup half & half"]
+
+
+def test_suggestions():
+    items = [item("fresh dill", "tbsp"), item("maple syrup", "tbsp"), item("orange", "count")]
+    dill = quantity.suggest("1 tsp dried dill", items)
+    assert (dill["ingredient"], dill["name"], dill["qty"], dill["unit"]) == (None, "Dried dill", 1, "tsp")
+    assert quantity.suggest("1 tbsp maple syrup", items)["ingredient"] == "maple syrup"
+    assert quantity.suggest("½ tsp maple syrup", items)["qty"] == 0.167
+    assert quantity.suggest("Graham Cracker Crust (book p.25)", items)["qty"] is None
+
+
+def test_dinners_for_the_calendar():
+    recipes = [recipe("Ziti", 8, total_time="45 minutes"), recipe("Salad", 3.5)]
+    meals = [
+        meal("Ziti (new, To try)", "Ziti", day="Sun"),
+        meal("option", "Salad", slot="Low", day="Mon"),
+        meal("moving", "Salad", slot="Carry over", day="Tue"),
+        meal("Leftovers", None, day="Wed", type="Leftovers"),
+        meal("old", "Ziti", week="2026-12-14"),
+        meal("next", "Salad", week="2026-12-28", day="Fri"),
+    ]
+    data = kitchen([], recipes, meals)
+    days = rules.dinners_by_day(data, WEEK)
+    assert days == {
+        "2026-12-27": {"title": "Ziti", "servings": 8, "about": "45 minutes"},
+        "2026-12-23": {"title": "Leftovers", "servings": None, "about": ""},
+        "2027-01-01": {"title": "Salad", "servings": None, "about": ""},
+    }
+    data["meals"]["side"] = meal("side", "Salad", day="Sun", added=True)
+    assert rules.dinners_by_day(data, WEEK)["2026-12-27"]["title"] in ("Ziti + Salad", "Salad + Ziti")

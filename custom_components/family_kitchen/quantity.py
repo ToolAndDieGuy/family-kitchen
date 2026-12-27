@@ -126,3 +126,79 @@ def volume_ratios(rows: list[tuple[str, float, str, str]]) -> dict[str, tuple[fl
             if not 0.7 <= (qty / size) / usual <= 1.45:
                 odd[key] = (qty, usual * size)
     return odd
+
+
+_IGNORE = set(
+    ["a", "an", "and", "or", "of", "the", "to", "for", "in", "with", "cup", "tbsp", "tsp", "tablespoon", "teaspoon", "oz", "ounce", "lb", "pound", "g", "ml", "kg", "large", "small", "medium", "fresh", "freshly", "chopped", "minced", "sliced", "diced", "grated", "shredded", "finely", "ground", "dried", "dry", "about", "plus", "more", "taste", "cut", "into", "inch", "can", "package", "pack", "packet", "low", "sodium", "unsalted", "room", "temperature", "melted", "peeled", "divided", "your", "choice", "if", "any", "other", "as", "each", "needed", "from", "on", "piece", "thinly", "roughly", "halved", "one", "two", "three", "four", "boneless", "skinless", "light", "brown", "white", "red", "yellow", "green", "whole", "all", "purpose", "extra", "virgin", "see", "note", "below", "you", "use", "used", "box", "bag", "jar", "bottle", "slice", "strip", "clove", "head", "stalk", "sprig", "handful", "store", "bought", "homemade", "good", "quality", "lean", "drained", "rinsed", "cooked", "frozen", "thawed", "uncooked"]
+)
+_SAME = {"chile": "chili", "chily": "chili", "stock": "broth", "cornflour": "cornstarch", "yoghurt": "yogurt"}
+# Always in the kitchen, or not something to buy for a recipe.
+_NEVER_MISSING = re.compile(
+    r"\bsalt\b|\bwater\b|\bice\b|cooking spray|\boptional\b|\bgarnish\b|\b(?:for|to) serv|^toppings?\b|^\*"
+    r"|(?:black|ground|cracked|white) pepper\b|^\W*pepper\b|\bpepper to taste|mixture \(above\)",
+    re.I,
+)
+
+
+def _words(text: str | None) -> set[str]:
+    out = set()
+    for word in re.findall(r"[a-zà-ÿ]+", (text or "").lower()):
+        if word.endswith("ies"):
+            word = word[:-3] + "y"
+        elif word.endswith("oes"):
+            word = word[:-2]
+        elif word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        word = _SAME.get(word, word)
+        if len(word) > 2 and word not in _IGNORE:
+            out.add(word)
+    return out
+
+
+def unlisted(written: list[str], lines: list[str]) -> list[str]:
+    """Ingredients in the recipe's own list that share no telling word with any shopping line.
+
+    lines: each shopping line's wording and ingredient name together. Deliberately
+    forgiving, because one shopping line often covers an ingredient used twice.
+    """
+    known = set().union(*(_words(line) for line in lines)) if lines else set()
+    plain_known = {word for line in lines for word in re.findall(r"[a-zà-ÿ]+", line.lower())}
+    out = []
+    for text in written:
+        if text.startswith("# ") or _NEVER_MISSING.search(text):
+            continue
+        words = _words(text)
+        if (words and not words & known) or (not words and not {w for w in re.findall(r"[a-zà-ÿ]{3,}", text.lower())} & plain_known):
+            out.append(text)
+    return out
+
+
+def suggest(text: str, ingredients: list[dict]) -> dict:
+    """A starting point for putting this wording on the shopping side."""
+    words = _words(text)
+    every = {w for w in re.findall(r"[a-zà-ÿ]+", text.lower())}
+    best = None
+    for item in ingredients:
+        name = _words(item["name"])
+        if name and name <= words:
+            full = {w for w in re.findall(r"[a-zà-ÿ]+", item["name"].lower())}
+            score = (len(name), len(full & every) - len(full - every))
+            if best is None or score > best[0]:
+                best = (score, item)
+    # "Dried dill" must not quietly become "Fresh dill".
+    if best and ({"dried", "fresh", "ground", "frozen", "canned"} & every) ^ ({"dried", "fresh", "ground", "frozen", "canned"} & {w for w in re.findall(r"[a-z]+", best[1]["name"].lower())}):
+        best = None
+    # "Crust (book p.25)" has no amount: only one that opens the wording counts.
+    found = amounts(text) if re.match(rf"\s*(?:{_NUM}|(?:{'|'.join(_WORDS)})\b)", text, re.I) else []
+    _, high, unit = found[0] if found else (None, None, "")
+    if best:
+        item = best[1]
+        qty = convert(high, unit, item["unit"]) if found and (unit or item["unit"] == "count") else None
+        if found and not unit and item["unit"] == "count":
+            qty = high
+        return {"ingredient": item["id"], "name": item["name"], "qty": qty and round(qty, 3), "unit": item["unit"]}
+    name = re.sub(r"\([^)]*\)", "", text)
+    name = _AMOUNT.sub(lambda m: "" if _ALIASES.get((m["unit"] or "").lower()) or not m["unit"] else m["unit"], name, count=1)
+    name = re.sub(r"^\W*(?:dash|dashes|pinch|pinches|splash|drops?)\s+(?:of\s+)?", "", name, flags=re.I)
+    name = re.split(r",|\bto taste\b", name)[0].strip(" .-–*")
+    return {"ingredient": None, "name": name[:1].upper() + name[1:], "qty": high, "unit": unit or "count"}

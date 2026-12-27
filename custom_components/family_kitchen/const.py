@@ -7,6 +7,9 @@ NAME = "Family Kitchen"
 LLM_API_ID = DOMAIN
 
 CONF_CODE = "connection_code"
+CONF_CALENDAR = "calendar_list"
+CONF_MEAL_ROW = "meal_row"
+DEFAULT_MEAL_ROW = 3
 CODE_LENGTH = 6
 # No 0/O, 1/I/L: the code is compared by eye.
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"

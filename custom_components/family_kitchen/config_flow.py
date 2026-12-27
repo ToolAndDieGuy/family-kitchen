@@ -5,9 +5,12 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig, NumberSelector, NumberSelectorConfig, NumberSelectorMode
+import voluptuous as vol
 
-from .const import CODE_ALPHABET, CODE_LENGTH, CONF_CODE, DOMAIN, NAME
+from .const import CODE_ALPHABET, CODE_LENGTH, CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN, NAME
 
 
 class FamilyKitchenConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -21,3 +24,30 @@ class FamilyKitchenConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(step_id="user")
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
         return self.async_create_entry(title=NAME, data={CONF_CODE: code})
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options dialog."""
+        return FamilyKitchenOptions()
+
+
+class FamilyKitchenOptions(OptionsFlow):
+    """Where picked dinners are shown."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose the meal plan list and the row dinners go in."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        now = self.config_entry.options
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_CALENDAR, description={"suggested_value": now.get(CONF_CALENDAR)}): EntitySelector(EntitySelectorConfig(domain="todo")),
+                    vol.Required(CONF_MEAL_ROW, default=now.get(CONF_MEAL_ROW, DEFAULT_MEAL_ROW)): NumberSelector(
+                        NumberSelectorConfig(min=1, max=10, step=1, mode=NumberSelectorMode.BOX)
+                    ),
+                }
+            ),
+        )

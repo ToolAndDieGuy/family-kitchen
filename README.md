@@ -7,18 +7,29 @@ alongside any dashboard, Family Hub included, and needs no other service.
   cooked and rate it.
 - **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
   see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
-- **Recipes**: search by name or ingredient, read, plan, and correct amounts.
+- **Recipes**: search by name or ingredient, read, plan, correct amounts, and add or remove ingredients.
+- **Family calendar** (optional): picked dinners appear on Family Hub's calendar.
 
 ## What it checks
 
 - A picked dinner with no recipe, servings, ingredients, amount or package size blocks approval.
 - An approval only covers the list that was on the screen.
 - The stored amount is compared with the recipe's own wording, and with other recipes that use the same ingredient.
+- An ingredient in the recipe's own list that no shopping line covers is pointed out, on the recipe and before you shop.
 - A dinner moved to next week is never bought twice.
+
+## Show dinners on the family calendar
+
+Go to **Settings → Devices & services → Family Kitchen → Configure** and choose the meal plan list. For
+[Family Hub](https://github.com/JVarhol/HA-Family-Hub) that is *Family Meal Plan*, with dinner in row 3 (Breakfast,
+Lunch, Dinner). Its Week view shows meals; for Month view, turn meals on in the calendar's own settings.
+
+It goes one way. Change dinners in Family Kitchen, and the calendar follows. Meals typed on the calendar are never
+changed, and a day that already has a dinner there keeps it. Clearing the list removes only what was sent.
 
 ## AI apps
 
-Version 0.2.0 still offers AI apps only the read-only `check_connection` tool, at `/api/mcp/family_kitchen`. An app
+This version still offers AI apps only the read-only `check_connection` tool, at `/api/mcp/family_kitchen`. An app
 connected there can't see or change recipes, dinners or the list. Home Assistant requires an administrator login for
 that address, so give the app its own user. Deleting that user cuts the app off at once.
 

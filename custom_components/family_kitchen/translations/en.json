@@ -24,5 +24,21 @@
         }
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Show dinners on the family calendar",
+        "description": "Picked dinners are copied to a meal plan list, such as the one Family Hub shows on its calendar. It only goes one way: change dinners here, not on the calendar. Meals you typed on the calendar yourself are never touched.",
+        "data": {
+          "calendar_list": "Meal plan list",
+          "meal_row": "Row for dinner"
+        },
+        "data_description": {
+          "calendar_list": "For Family Hub, choose Family Meal Plan. Leave empty to show dinners nowhere else; the ones already sent are removed.",
+          "meal_row": "Which of the calendar's meal rows is dinner. With Breakfast, Lunch and Dinner, that is 3."
+        }
+      }
+    }
   }
 }

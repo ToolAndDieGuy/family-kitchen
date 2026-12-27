@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Ingredients that a recipe lists but the shopping list doesn't know about are pointed out, with **Add it** and **Not
+  needed**. Ingredients can be added to and taken off any recipe, new ones included.
+- **Check before you shop** on the Groceries page, for the dinners you picked.
+- Picked dinners can be shown on the family calendar, such as Family Hub's. Off until you choose a list.
+
 ## 0.2.2
 
 - A page left open, such as on a wall screen, recovers by itself after Home Assistant or the integration restarts.

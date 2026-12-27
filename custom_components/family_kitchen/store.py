@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import rules
+from . import quantity, rules
 from .const import DOMAIN
 from .rules import Data
 
@@ -25,7 +25,7 @@ TEXT_FIELDS = ("written", "steps", "notes")
 
 RECIPE_FIELDS = {
     "id", "name", "servings", "batch", "effort", "tier", "meal_types", "protein", "total_time", "source",
-    "source_link", "pairs_with", "nutrition", "notion_url", "lines", "about", "written", "steps", "notes",
+    "source_link", "pairs_with", "nutrition", "notion_url", "lines", "about", "written", "steps", "notes", "ignored",
 }  # fmt: skip
 INGREDIENT_FIELDS = {
     "id", "name", "category", "unit", "package", "package_size", "on_hand", "had", "have_it", "staple",
@@ -42,7 +42,7 @@ class KitchenError(HomeAssistantError):
 
 
 def _empty(week: str) -> Data:
-    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week}
+    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}}
 
 
 def _new_id() -> str:
@@ -59,6 +59,8 @@ class Kitchen:
         self._listeners: list[Callable[[], None]] = []
         self._warnings: dict[str, list[Data]] | None = None
         self.closed = False
+        # Set by the calendar bridge, shown on the Dinners page.
+        self.calendar_status: Data = {"on": False, "taken": [], "error": None}
 
     @staticmethod
     def this_week() -> str:
@@ -95,6 +97,17 @@ class Kitchen:
         for listener in list(self._listeners):
             listener()
 
+    @callback
+    def async_set_calendar(self, sent: Data, status: Data) -> None:
+        """Keep what the calendar bridge has sent, and show how it went."""
+        if sent != self.data["calendar"]:
+            self.data["calendar"] = sent
+            self._store.async_delay_save(lambda: self.data, SAVE_DELAY)
+        if status != self.calendar_status:
+            self.calendar_status = status
+            for listener in list(self._listeners):
+                listener()
+
     @property
     def warnings(self) -> dict[str, list[Data]]:
         """Recipe amounts worth a second look (kept until a recipe or ingredient changes)."""
@@ -111,6 +124,12 @@ class Kitchen:
         approval = self.data["approvals"].get(week)
         past = rules.history(self.data)
         warnings = self.warnings
+        missing = {key: found for key, recipe in self.data["recipes"].items() if (found := rules.missing_lines(self.data, recipe))}
+        current["notices"] = [
+            {"title": meal["title"], "day": meal["day"], "recipe": meal["recipe"], "missing": missing.get(meal["recipe"], []), "amounts": [warning["text"] for warning in warnings.get(meal["recipe"], [])]}
+            for meal in [*current["meals"], *(problem for problem in current["problems"] if problem.get("recipe"))]
+            if meal["recipe"] in missing or meal["recipe"] in warnings
+        ]
         return {
             "week": week,
             "shopping_week": self.data["shopping_week"],
@@ -122,6 +141,7 @@ class Kitchen:
                 if meal["week"] == week
             ],
             "list": current,
+            "calendar": self.calendar_status,
             "approval": approval and {
                 "by": approval["by"],
                 "at": approval["at"],
@@ -132,6 +152,7 @@ class Kitchen:
                     **{key: recipe.get(key) for key in ("id", "name", "servings", "effort", "tier", "meal_types", "protein", "total_time")},
                     "items": sorted({self.data["ingredients"][line["ingredient"]]["name"] for line in recipe["lines"] if line.get("ingredient") in self.data["ingredients"]}),
                     "warnings": len(warnings.get(recipe["id"], [])),
+                    "missing": len(missing.get(recipe["id"], [])),
                     "history": past.get(recipe["id"]),
                 }
                 for recipe in sorted(self.data["recipes"].values(), key=lambda recipe: recipe["name"].lower())
@@ -145,7 +166,9 @@ class Kitchen:
         for line in recipe["lines"]:
             item = self.data["ingredients"].get(line.get("ingredient") or "", {})
             lines.append({**line, "name": item.get("name"), "unit": item.get("unit"), "staple": item.get("staple")})
-        return {**recipe, "lines": lines, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id)}
+        everything = list(self.data["ingredients"].values())
+        missing = [{"text": text, **quantity.suggest(text, everything)} for text in rules.missing_lines(self.data, recipe)]
+        return {**recipe, "lines": lines, "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id)}
 
     def _recipe(self, recipe_id: str) -> Data:
         if (recipe := self.data["recipes"].get(recipe_id)) is None:
@@ -264,12 +287,64 @@ class Kitchen:
         recipe.update(changes)
         self._changed(recipes=True)
 
-    @callback
-    def edit_line(self, recipe_id: str, index: int, qty: float | None, checked: bool | None) -> None:
-        """Correct one shopping amount, or say it is right as it is."""
+    def _line(self, recipe_id: str, index: int, ingredient: str | None) -> tuple[list[Data], int]:
+        """A recipe's lines, once it's sure the line is still the one on the person's screen."""
         lines = self._recipe(recipe_id)["lines"]
-        if not 0 <= index < len(lines):
-            raise KitchenError("That ingredient line is no longer here.")
+        if not 0 <= index < len(lines) or lines[index].get("ingredient") != ingredient:
+            raise KitchenError("That recipe was changed on another screen. Try again.")
+        return lines, index
+
+    def ingredients(self) -> list[Data]:
+        """Everything the store side knows, for choosing from."""
+        return sorted(
+            ({key: item.get(key) for key in ("id", "name", "category", "unit", "package")} for item in self.data["ingredients"].values()),
+            key=lambda item: item["name"].lower(),
+        )
+
+    @callback
+    def add_line(self, recipe_id: str, wording: str, qty: float, ingredient: str | None, new: Data | None) -> None:
+        """Put an ingredient on a recipe's shopping side, adding it to the store side first if it's new."""
+        recipe = self._recipe(recipe_id)
+        qty = _positive(qty, "The amount")
+        if new is not None:
+            name = " ".join(new["name"].split())
+            if not name:
+                raise KitchenError("Give the ingredient a name.")
+            for item in self.data["ingredients"].values():
+                if item["name"].lower() == name.lower():
+                    raise KitchenError(f"{item['name']} is already there. Choose it from the list.")
+            size = _positive(new["package_size"], "What one package holds")
+            ingredient = _new_id()
+            self.data["ingredients"][ingredient] = {
+                "id": ingredient, "name": name, "category": new["category"], "unit": new["unit"],
+                "package": " ".join(new["package"].split()) or f"package of {size:g}", "package_size": size, "on_hand": None,
+                "have_it": new["staple"], "staple": new["staple"], "size_checked": False, "keeps": None, "price": None, "notes": None,
+            }  # fmt: skip
+        elif ingredient not in self.data["ingredients"]:
+            raise KitchenError("Choose an ingredient from the list, or add it as a new one.")
+        recipe["lines"].append({"ingredient": ingredient, "qty": qty, "as_written": wording.strip() or None, "checked": False})
+        self._changed(recipes=True)
+
+    @callback
+    def remove_line(self, recipe_id: str, index: int, ingredient: str | None) -> None:
+        """Take an ingredient off a recipe's shopping side."""
+        lines, index = self._line(recipe_id, index, ingredient)
+        del lines[index]
+        self._changed(recipes=True)
+
+    @callback
+    def ignore_missing(self, recipe_id: str, wording: str) -> None:
+        """Say that something in the recipe's list never needs buying."""
+        recipe = self._recipe(recipe_id)
+        if wording not in (recipe.get("written") or []):
+            raise KitchenError("That ingredient is no longer in the recipe.")
+        recipe["ignored"] = sorted({*(recipe.get("ignored") or []), wording})
+        self._changed()
+
+    @callback
+    def edit_line(self, recipe_id: str, index: int, ingredient: str | None, qty: float | None, checked: bool | None) -> None:
+        """Correct one shopping amount, or say it is right as it is."""
+        lines, index = self._line(recipe_id, index, ingredient)
         if qty is not None:
             lines[index]["qty"] = _positive(qty, "The amount")
             lines[index]["checked"] = True
@@ -287,6 +362,8 @@ class Kitchen:
         if self.data["recipes"] and not replace:
             raise KitchenError("There are recipes here already.")
         fresh = _read_file(incoming, self.this_week())
+        # What is on the calendar was put there by this kitchen, whatever file is loaded.
+        fresh["calendar"] = self.data["calendar"]
         self.data = fresh
         self._changed(recipes=True)
         return {key: len(fresh[key]) for key in ("recipes", "ingredients", "meals")}

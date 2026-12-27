@@ -179,13 +179,63 @@ def ws_edit_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> No
         vol.Required("type"): "family_kitchen/edit_line",
         vol.Required("recipe"): ID,
         vol.Required("line"): int,
+        vol.Required("ingredient"): vol.Any(None, ID),
         vol.Optional("qty"): NUMBER,
         vol.Optional("checked"): bool,
     }
 )
 def ws_edit_line(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
     """Correct or accept one shopping amount."""
-    kitchen.edit_line(msg["recipe"], msg["line"], msg.get("qty"), msg.get("checked"))
+    kitchen.edit_line(msg["recipe"], msg["line"], msg["ingredient"], msg.get("qty"), msg.get("checked"))
+
+
+@_command({vol.Required("type"): "family_kitchen/ingredients"})
+def ws_ingredients(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Everything that can go on a shopping line."""
+    return kitchen.ingredients()
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/add_line",
+        vol.Required("recipe"): ID,
+        vol.Required("qty"): NUMBER,
+        vol.Optional("wording", default=""): vol.All(str, vol.Length(max=300)),
+        vol.Exclusive("ingredient", "what"): ID,
+        vol.Exclusive("new", "what"): vol.Schema(
+            {
+                vol.Required("name"): vol.All(str, vol.Length(min=1, max=100)),
+                vol.Required("category"): vol.In(rules.CATEGORIES),
+                vol.Required("unit"): vol.In(rules.UNITS),
+                vol.Required("package_size"): NUMBER,
+                vol.Optional("package", default=""): vol.All(str, vol.Length(max=100)),
+                vol.Optional("staple", default=False): bool,
+            }
+        ),
+    }
+)
+def ws_add_line(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Put an ingredient on a recipe's shopping side."""
+    kitchen.add_line(msg["recipe"], msg["wording"], msg["qty"], msg.get("ingredient"), msg.get("new"))
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/remove_line",
+        vol.Required("recipe"): ID,
+        vol.Required("line"): int,
+        vol.Required("ingredient"): vol.Any(None, ID),
+    }
+)
+def ws_remove_line(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Take an ingredient off a recipe's shopping side."""
+    kitchen.remove_line(msg["recipe"], msg["line"], msg["ingredient"])
+
+
+@_command({vol.Required("type"): "family_kitchen/ignore_missing", vol.Required("recipe"): ID, vol.Required("wording"): vol.All(str, vol.Length(max=1000))})
+def ws_ignore_missing(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Say that something in the recipe's list never needs buying."""
+    kitchen.ignore_missing(msg["recipe"], msg["wording"])
 
 
 @_command({vol.Required("type"): "family_kitchen/import", vol.Required("file"): dict, vol.Optional("replace", default=False): bool}, admin=True)
@@ -214,6 +264,10 @@ def async_register(hass: HomeAssistant) -> None:
         ws_withdraw,
         ws_edit_recipe,
         ws_edit_line,
+        ws_ingredients,
+        ws_add_line,
+        ws_remove_line,
+        ws_ignore_missing,
         ws_import,
         ws_export,
     ):

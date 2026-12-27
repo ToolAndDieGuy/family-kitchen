@@ -12,7 +12,7 @@ import json
 import math
 from typing import Any
 
-from .quantity import check_wording, plain, volume_ratios
+from .quantity import check_wording, plain, unlisted, volume_ratios
 
 type Data = dict[str, Any]
 
@@ -27,6 +27,7 @@ WHOLE = "Whole recipe"
 SCALE = "Scale to us"
 # What this family eats at one dinner.
 OUR_SERVINGS = 2.5
+UNITS = ("count", "oz", "lb", "cup", "tbsp", "tsp", "clove", "stalk", "scoop")
 CATEGORIES = (
     "Produce", "Meat", "Dairy & eggs", "Bakery", "Pasta & grains",
     "Jars & cans", "Sauces & oils", "Spices & baking", "Frozen", "Drinks",
@@ -195,6 +196,39 @@ def amount_warnings(data: Data) -> dict[str, list[Data]]:
         item = data["ingredients"][line["ingredient"]]
         text = f"{item['name']}: “{line['as_written']}” is stored as {plain(qty)} {item['unit']}. Other recipes would make it about {plain(usual)}."
         out.setdefault(recipe_id, []).append({"line": int(index), "text": text})
+    return out
+
+
+def missing_lines(data: Data, recipe: Data) -> list[str]:
+    """Ingredients in the recipe's own list that nothing on the shopping side covers."""
+    names = data["ingredients"]
+    lines = [f"{line.get('as_written') or ''} {names.get(line.get('ingredient') or '', {}).get('name', '')}" for line in recipe.get("lines", [])]
+    ignored = set(recipe.get("ignored") or [])
+    return [text for text in unlisted(recipe.get("written") or [], lines) if text not in ignored]
+
+
+def dinners_by_day(data: Data, first_week: str) -> dict[str, Data]:
+    """What is for dinner on each date from this week on: {date: {title, servings, about}}.
+
+    A dinner that is moving to next week isn't eaten on its old day, so it's left out.
+    Several dishes on one day become one entry.
+    """
+    out: dict[str, Data] = {}
+    for meal in sorted(data["meals"].values(), key=meal_order):
+        if meal["slot"] != CONFIRMED or meal["week"] < first_week or meal.get("moved_to") or meal["day"] not in DAYS:
+            continue
+        day = (date.fromisoformat(meal["week"]) + timedelta(days=DAYS.index(meal["day"]))).isoformat()
+        recipe = data["recipes"].get(meal.get("recipe") or "")
+        # The recipe's own name: the plan's title can carry planning notes such as "(new, To try)".
+        title = recipe["name"] if recipe else meal["title"]
+        makes = servings_to_make(meal, recipe) if recipe else None
+        about = recipe.get("total_time") if recipe else None
+        if day in out:
+            out[day]["title"] += f" + {title}"
+            out[day]["servings"] = None
+            out[day]["about"] = ""
+        else:
+            out[day] = {"title": title, "servings": int(makes) if makes and makes == int(makes) else None, "about": about or ""}
     return out
 
 

@@ -13,7 +13,8 @@ from homeassistant.helpers import config_validation as cv, llm
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket_api
-from .const import CONF_CODE, DOMAIN
+from .calendar_bridge import CalendarBridge
+from .const import CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN
 from .data import ConnectionLog, FamilyKitchenConfigEntry, Runtime
 from .llm_api import FamilyKitchenAPI
 from .store import Kitchen
@@ -42,7 +43,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: FamilyKitchenConfigEntry
     entry.runtime_data = Runtime(kitchen, log)
     entry.async_on_unload(llm.async_register_api(hass, FamilyKitchenAPI(hass, log)))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    bridge = CalendarBridge(hass, kitchen, entry.options.get(CONF_CALENDAR), int(entry.options.get(CONF_MEAL_ROW, DEFAULT_MEAL_ROW)) - 1)
+    entry.async_on_unload(bridge.async_start())
+    entry.async_on_unload(entry.add_update_listener(_async_options_changed))
     return True
+
+
+async def _async_options_changed(hass: HomeAssistant, entry: FamilyKitchenConfigEntry) -> None:
+    """Start over with the new choices."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FamilyKitchenConfigEntry) -> bool:
