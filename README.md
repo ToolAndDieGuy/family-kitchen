@@ -1,0 +1,76 @@
+# Family Kitchen
+
+The family's recipes, weekly dinners and shopping list, kept in Home Assistant and shown on your dashboards. It works
+alongside any dashboard, Family Hub included, and needs no other service.
+
+- **Dinners**: up to three options a day by effort. Tap one to pick it, swap it, move it to next week, or mark it
+  cooked and rate it.
+- **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
+  see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
+- **Recipes**: search by name or ingredient, read, plan, and correct amounts.
+
+## What it checks
+
+- A picked dinner with no recipe, servings, ingredients, amount or package size blocks approval.
+- An approval only covers the list that was on the screen.
+- The stored amount is compared with the recipe's own wording, and with other recipes that use the same ingredient.
+- A dinner moved to next week is never bought twice.
+
+## AI apps
+
+Version 0.2.0 still offers AI apps only the read-only `check_connection` tool, at `/api/mcp/family_kitchen`. An app
+connected there can't see or change recipes, dinners or the list. Home Assistant requires an administrator login for
+that address, so give the app its own user. Deleting that user cuts the app off at once.
+
+## Requirements
+
+- Home Assistant 2026.12.2 or newer
+- A public HTTPS address for cloud apps, such as Nabu Casa remote access
+
+## Install
+
+**From the Marketplace:** go to Settings → Marketplace → ⋮ → Custom repositories, add this repository as an
+*Integration*, install **Family Kitchen**, and restart.
+
+**By hand:** copy `custom_components/family_kitchen` into `/config/custom_components/`, then restart.
+
+Then go to **Settings → Devices & services → Add integration → Family Kitchen**.
+
+## Add the pages
+
+Give your dashboard one view per page, of the type *Panel (single card)*, with one of these cards:
+
+```yaml
+type: custom:family-kitchen-dinners-card
+type: custom:family-kitchen-groceries-card
+type: custom:family-kitchen-recipes-card
+```
+
+The empty page asks an administrator for a kitchen file. **Save a copy of everything** on the Recipes page makes the
+same kind of file, so nothing is locked in. Removing the integration deletes its data: save a copy first.
+
+## Connect Claude
+
+1. **Make a user for it.** In Home Assistant, go to Settings → People → Add person. Name it Claude, allow it to log in,
+   and turn on Administrator. Use a new password.
+2. **Turn on the MCP server.** Go to Settings → System → AI. If the Model Context Protocol card has an Enable button,
+   select it.
+3. **Copy the address.** On the same page, under Individual URLs, copy the one for **Family Kitchen**. Don't use the
+   main URL, which offers every tool set. The address must start with your public one, for example
+   `https://<your-id>.ui.nabu.casa/api/mcp/family_kitchen`.
+4. **Add it to Claude.** On Claude's connectors page, choose Add → Add custom connector. Name it Family Kitchen, paste
+   the address, and use "Sign in now" with "Use Claude's published identity".
+5. **Connect.** Use a private browser window, or sign out of Home Assistant first, and log in as the **Claude** user.
+   Otherwise the connector is tied to your own account.
+
+## Test it
+
+Ask: *Check the Family Kitchen connection and tell me the code.*
+
+Compare the answer with **Connection code** on the Family Kitchen device. **Last read by an AI app** shows when it was
+read, and its attributes show the user, which should be Claude.
+
+## Develop
+
+`python -m pytest tests/test_rules.py` checks the shopping rules. `tests/live_test.py` runs an end-to-end check against a fresh, throwaway Home Assistant. It creates users, so never
+point it at a real house.

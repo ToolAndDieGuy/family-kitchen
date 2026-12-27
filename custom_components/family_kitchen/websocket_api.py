@@ -1,0 +1,217 @@
+"""What the pages can ask for and change (`family_kitchen/...`).
+
+Any logged-in person can plan dinners and approve the list. Loading and saving
+the whole kitchen is for administrators. AI apps can't reach these commands:
+they only get the tools in llm_api.py.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import date
+from functools import wraps
+from typing import Any
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+import voluptuous as vol
+
+from . import rules
+from .const import DOMAIN
+from .store import Kitchen, KitchenError
+
+type Message = dict[str, Any]
+type Connection = websocket_api.ActiveConnection
+
+
+def _week(value: Any) -> str:
+    try:
+        day = date.fromisoformat(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("not a date") from err
+    if day.weekday():
+        raise vol.Invalid("a week is named by its Monday")
+    return day.isoformat()
+
+
+ID = vol.All(str, vol.Length(min=1, max=64))
+NUMBER = vol.Any(int, float)
+
+
+def _kitchen(hass: HomeAssistant) -> Kitchen:
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        return entry.runtime_data.kitchen
+    raise KitchenError("Family Kitchen isn't running.")
+
+
+def _command(schema: dict[Any, Any], admin: bool = False) -> Callable[..., Any]:
+    """Register the shape of a command, and turn a KitchenError into a readable answer."""
+
+    def wrap(func: Callable[[Kitchen, Connection, Message], Any]) -> Any:
+        @callback
+        @wraps(func)
+        def handle(hass: HomeAssistant, connection: Connection, msg: Message) -> None:
+            try:
+                connection.send_result(msg["id"], func(_kitchen(hass), connection, msg))
+            except KitchenError as err:
+                connection.send_error(msg["id"], "family_kitchen", str(err))
+
+        handler: Any = websocket_api.require_admin(handle) if admin else handle
+        return websocket_api.websocket_command(schema)(handler)
+
+    return wrap
+
+
+@websocket_api.websocket_command({vol.Required("type"): "family_kitchen/subscribe", vol.Optional("week"): vol.Any(None, _week)})
+@callback
+def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: Message) -> None:
+    """Send the overview now and after every change."""
+    try:
+        kitchen = _kitchen(hass)
+    except KitchenError as err:
+        connection.send_error(msg["id"], "family_kitchen", str(err))
+        return
+
+    @callback
+    def send() -> None:
+        view = {**kitchen.overview(msg.get("week")), "admin": connection.user.is_admin}
+        connection.send_message(websocket_api.event_message(msg["id"], view))
+
+    connection.subscriptions[msg["id"]] = kitchen.async_listen(send)
+    connection.send_result(msg["id"])
+    send()
+
+
+@_command({vol.Required("type"): "family_kitchen/recipe", vol.Required("recipe"): ID})
+def ws_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """One recipe in full."""
+    return kitchen.recipe(msg["recipe"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/meal",
+        vol.Required("meal"): ID,
+        vol.Required("action"): vol.In(("confirm", "put_back", "carry_over", "servings", "cooked", "rate", "move")),
+        vol.Optional("value"): vol.Any(None, bool, NUMBER, str),
+    }
+)
+def ws_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Change one dinner."""
+    kitchen.meal(msg["meal"], msg["action"], msg.get("value"))
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/add_meal",
+        vol.Required("week"): _week,
+        vol.Required("day"): vol.In(rules.DAYS),
+        vol.Optional("recipe"): vol.Any(None, ID),
+    }
+)
+def ws_add_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Plan a recipe or a leftovers night."""
+    return kitchen.add_meal(msg["week"], msg["day"], msg.get("recipe"))
+
+
+@_command({vol.Required("type"): "family_kitchen/start_week", vol.Required("week"): _week})
+def ws_start_week(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Move on to a week."""
+    return kitchen.start_week(msg["week"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/ingredient",
+        vol.Required("ingredient"): ID,
+        vol.Required("changes"): vol.Schema(
+            {
+                vol.Optional("have_it"): bool,
+                vol.Optional("staple"): bool,
+                vol.Optional("size_checked"): bool,
+                vol.Optional("on_hand"): vol.Any(None, NUMBER),
+                vol.Optional("package"): vol.All(str, vol.Length(min=1, max=100)),
+                vol.Optional("package_size"): NUMBER,
+            }
+        ),
+    }
+)
+def ws_ingredient(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Change what is in the house, or what the store sells."""
+    kitchen.ingredient(msg["ingredient"], dict(msg["changes"]))
+
+
+@_command({vol.Required("type"): "family_kitchen/approve", vol.Required("week"): _week, vol.Required("fingerprint"): str})
+def ws_approve(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Approve the list the person is looking at."""
+    kitchen.approve(msg["week"], msg["fingerprint"], connection.user.name or "Someone")
+
+
+@_command({vol.Required("type"): "family_kitchen/withdraw", vol.Required("week"): _week})
+def ws_withdraw(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Take an approval back."""
+    kitchen.withdraw(msg["week"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/edit_recipe",
+        vol.Required("recipe"): ID,
+        vol.Required("changes"): vol.Schema(
+            {
+                vol.Optional("servings"): NUMBER,
+                vol.Optional("batch"): vol.Any(None, vol.In((rules.WHOLE, rules.SCALE))),
+                vol.Optional("tier"): vol.In(("Favorites", "To try")),
+            }
+        ),
+    }
+)
+def ws_edit_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Change a recipe's servings, batch or tier."""
+    kitchen.edit_recipe(msg["recipe"], dict(msg["changes"]))
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/edit_line",
+        vol.Required("recipe"): ID,
+        vol.Required("line"): int,
+        vol.Optional("qty"): NUMBER,
+        vol.Optional("checked"): bool,
+    }
+)
+def ws_edit_line(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Correct or accept one shopping amount."""
+    kitchen.edit_line(msg["recipe"], msg["line"], msg.get("qty"), msg.get("checked"))
+
+
+@_command({vol.Required("type"): "family_kitchen/import", vol.Required("file"): dict, vol.Optional("replace", default=False): bool}, admin=True)
+def ws_import(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Load a kitchen file."""
+    return kitchen.import_file(msg["file"], msg["replace"])
+
+
+@_command({vol.Required("type"): "family_kitchen/export"}, admin=True)
+def ws_export(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """The whole kitchen as one file."""
+    return kitchen.export_file()
+
+
+@callback
+def async_register(hass: HomeAssistant) -> None:
+    """Register every command."""
+    for command in (
+        ws_subscribe,
+        ws_recipe,
+        ws_meal,
+        ws_add_meal,
+        ws_start_week,
+        ws_ingredient,
+        ws_approve,
+        ws_withdraw,
+        ws_edit_recipe,
+        ws_edit_line,
+        ws_import,
+        ws_export,
+    ):
+        websocket_api.async_register_command(hass, command)

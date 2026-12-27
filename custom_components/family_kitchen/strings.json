@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Family Kitchen",
+        "description": "This adds the family's recipes, weekly dinners and shopping list, with cards for your dashboards. It also adds a tool set for AI apps such as Claude, which so far only has a connection test. Removing Family Kitchen deletes its recipes and plans, so save a copy first (Recipes page, Save a copy)."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "connection_code": {
+        "name": "Connection code"
+      },
+      "last_read": {
+        "name": "Last read by an AI app",
+        "state_attributes": {
+          "signed_in_as": {
+            "name": "Signed in as"
+          },
+          "reads": {
+            "name": "Reads since restart"
+          }
+        }
+      }
+    }
+  }
+}

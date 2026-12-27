@@ -1,0 +1,8 @@
+{
+  "entity": {
+    "sensor": {
+      "connection_code": { "default": "mdi:key-link" },
+      "last_read": { "default": "mdi:robot-outline" }
+    }
+  }
+}

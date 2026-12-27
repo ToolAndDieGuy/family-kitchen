@@ -1,0 +1,172 @@
+"""The shopping rules. Run with: python -m pytest tests/test_rules.py"""
+
+import importlib
+from pathlib import Path
+import sys
+import types
+
+import pytest
+
+_pkg = types.ModuleType("fk")
+_pkg.__path__ = [str(Path(__file__).parent.parent / "custom_components" / "family_kitchen")]
+sys.modules["fk"] = _pkg
+rules = importlib.import_module("fk.rules")
+quantity = importlib.import_module("fk.quantity")
+
+WEEK = "2026-12-21"
+
+
+def item(key, unit="oz", size=8.0, **extra):
+    return {"id": key, "name": key.title(), "category": "Produce", "unit": unit, "package": f"{size} {unit}", "package_size": size, "on_hand": None, "have_it": False, "staple": False, **extra}
+
+
+def recipe(key, servings, *lines, **extra):
+    return {"id": key, "name": key, "servings": servings, "batch": None, "effort": "Low", "lines": [{"ingredient": i, "qty": q, "as_written": w} for i, q, w in lines], **extra}
+
+
+def meal(key, rec, slot="Confirmed", day="Mon", week=WEEK, **extra):
+    return {"id": key, "week": week, "day": day, "slot": slot, "type": "Cook", "title": key, "recipe": rec, "servings": None, "already_bought": False, "cooked": False, **extra}
+
+
+def kitchen(ingredients, recipes, meals):
+    return {"ingredients": {x["id"]: x for x in ingredients}, "recipes": {x["id"]: x for x in recipes}, "meals": {x["id"]: x for x in meals}, "approvals": {}, "shopping_week": WEEK}
+
+
+def buy(data, week=WEEK):
+    return {line["ingredient"]: line["packages"] for line in rules.shopping_list(data, week)["buy"]}
+
+
+@pytest.mark.parametrize(
+    ("servings", "batch", "override", "expected"),
+    [(6, None, None, 6), (1, None, None, 2.5), (6, "Scale to us", None, 2.5), (6, "Whole recipe", None, 6), (6, "Scale to us", 4, 4), (None, None, None, None), (None, None, 4, 4)],
+)
+def test_servings(servings, batch, override, expected):
+    assert rules.servings_to_make({"servings": override}, {"servings": servings, "batch": batch}) == expected
+
+
+def test_two_dinners_share_a_package():
+    data = kitchen([item("spinach", size=5)], [recipe("a", 4, ("spinach", 2, "")), recipe("b", 4, ("spinach", 3, ""))], [meal("m1", "a"), meal("m2", "b", day="Tue")])
+    assert buy(data) == {"spinach": 1}
+
+
+def test_one_serving_recipe_is_scaled_up():
+    data = kitchen([item("noodles")], [recipe("a", 1, ("noodles", 2.6, ""))], [meal("m", "a")])
+    line = rules.shopping_list(data, WEEK)["buy"][0]
+    assert (line["need"], line["packages"], line["left"]) == (6.5, 1, 1.5)
+
+
+def test_on_hand_is_taken_off_before_rounding():
+    data = kitchen([item("chicken", "lb", 2, on_hand=2.5)], [recipe("a", 4, ("chicken", 5.09, ""))], [meal("m", "a")])
+    assert buy(data) == {"chicken": 2}
+
+
+@pytest.mark.parametrize(("need", "size", "expected"), [(0.1 * 3, 0.3, 1), (8, 8, 1), (8.01, 8, 2), (0, 8, 0), (1.1 * 3, 1.1, 3)])
+def test_rounding(need, size, expected):
+    assert rules.packages_for(need, None, size)[0] == expected
+
+
+def test_what_is_never_bought():
+    data = kitchen(
+        [item("x"), item("salt", have_it=True, staple=True)],
+        [recipe("a", 4, ("x", 8, "")), recipe("s", 4, ("salt", 1, ""))],
+        [
+            meal("option", "a", slot="Low"),
+            meal("bought", "a", already_bought=True),
+            meal("other week", "a", week="2026-12-14"),
+            meal("left", None, type="Leftovers"),
+            meal("salty", "s"),
+        ],
+    )
+    result = rules.shopping_list(data, WEEK)
+    assert result["buy"] == [] and result["problems"] == []
+    assert [line["ingredient"] for line in result["have"]] == ["salt"]
+
+
+def test_carry_over_stays_on_its_own_week_only():
+    data = kitchen([item("x", on_hand=3), item("salt", have_it=False, staple=True)], [recipe("a", 4, ("x", 8, ""))], [meal("m", "a", slot="Carry over")])
+    before = buy(data)
+    assert before == {"x": 1}
+    assert rules.start_week(data, "2026-12-28", iter(["new"]).__next__) == ["m"]
+    assert data["meals"]["new"]["slot"] == "Confirmed" and data["meals"]["new"]["already_bought"]
+    assert buy(data, "2026-12-28") == {}
+    # Last week's leftover count must not shrink next week's list.
+    assert data["ingredients"]["x"]["on_hand"] is None and data["ingredients"]["salt"]["have_it"]
+    with pytest.raises(ValueError):
+        rules.start_week(data, "2026-12-28", iter(["again"]).__next__)
+
+
+@pytest.mark.parametrize(
+    ("rec", "kind"),
+    [
+        (None, "no_recipe"),
+        (recipe("a", None, ("x", 1, "")), "no_servings"),
+        (recipe("a", 4), "no_lines"),
+        (recipe("a", 4, (None, 1, "a thing")), "no_ingredient"),
+        (recipe("a", 4, ("x", None, "some x")), "no_amount"),
+        (recipe("a", 4, ("nosize", 1, "")), "no_size"),
+    ],
+)
+def test_problems(rec, kind):
+    data = kitchen([item("x"), item("nosize", size=None)], [rec] if rec else [], [meal("m", "a" if rec else None)])
+    assert [problem["kind"] for problem in rules.shopping_list(data, WEEK)["problems"]] == [kind]
+
+
+def test_to_taste_only_passes_for_a_staple_in_the_house():
+    data = kitchen([item("salt", have_it=True, staple=True)], [recipe("a", 4, ("salt", None, "salt to taste"))], [meal("m", "a")])
+    assert rules.shopping_list(data, WEEK)["problems"] == []
+    data["ingredients"]["salt"]["have_it"] = False
+    assert rules.shopping_list(data, WEEK)["problems"]
+
+
+def test_picking_swaps_the_option_but_keeps_added_dishes():
+    data = kitchen([], [recipe("a", 4), recipe("b", 4, effort="High")], [meal("one", "b"), meal("side", "a", added=True), meal("two", "a", slot="Low"), meal("tue", "a", day="Tue")])
+    rules.confirm(data, "two")
+    assert {key: m["slot"] for key, m in data["meals"].items()} == {"one": "High", "side": "Confirmed", "two": "Confirmed", "tue": "Confirmed"}
+
+
+def test_changes_after_approval():
+    data = kitchen([item("x"), item("y")], [recipe("a", 4, ("x", 8, "")), recipe("b", 4, ("x", 8, ""), ("y", 1, ""))], [meal("m", "a"), meal("n", "b", slot="Low", day="Tue")])
+    approved = rules.shopping_list(data, WEEK)
+    assert rules.changes(approved, approved) == []
+    data["meals"]["n"]["slot"] = "Confirmed"
+    now = rules.shopping_list(data, WEEK)
+    assert now["fingerprint"] != approved["fingerprint"]
+    assert rules.changes(approved, now) == ["X: 1 approved, now 2", "Y was added (1)"]
+
+
+@pytest.mark.parametrize(
+    ("text", "qty", "unit", "ok"),
+    [
+        ("2 3/4 cups broth", 2.75, "cup", True),
+        ("1½ lb (680 g) chicken", 1.5, "lb", True),
+        ("6 oz (170 g) chicken breast", 0.375, "lb", True),
+        ("6 oz (170 g) chicken breast", 6, "lb", False),
+        ("2 tsp + 1/2 tsp garlic powder", 2.5, "tsp", True),
+        ("Three 8 oz blocks cream cheese", 24, "oz", True),
+        ("Three 8 oz blocks cream cheese", 8, "oz", False),
+        ("2 cans (15 oz) diced tomatoes", 29, "oz", True),
+        ("2 cans (15 oz) diced tomatoes", 15, "oz", False),
+        ("Four 14.5-ounce cans tomatoes", 58, "oz", True),
+        ("One 9-ounce package tortellini", 9, "oz", True),
+        ("1 can (16 oz) kidney beans", 16, "oz", True),
+        ("4 rib eye steaks (8 ounces each)", 0.5, "lb", False),
+        ("3 large breasts, about 1 3/4 to 2 lb", 1.9, "lb", True),
+        ("2 1/2 lb venison loin", 2.5, "lb", True),
+        ("4 rib eye steaks (8 ounces each)", 2, "lb", True),
+        ("2 tbsp honey", 6, "tsp", True),
+        ("2 tbsp honey", 2, "tsp", False),
+        ("1.5 to 2 lb venison roast", 1.75, "lb", True),
+        ("3 tablespoons butter, plus more for the dish", 4, "tbsp", True),
+        ("3 tablespoons butter, plus more for the dish", 2, "tbsp", False),
+        ("6 oz (170 g) jumbo shells (18–20)", 6, "oz", True),
+        ("1 cup parmesan", 3, "oz", True),
+        ("salt to taste", 1, "tsp", True),
+    ],
+)
+def test_wording(text, qty, unit, ok):
+    assert (quantity.check_wording(text, qty, unit) is None) == ok
+
+
+def test_odd_one_out_between_recipes():
+    rows = [("a", 3, "1 cup parmesan", "p"), ("b", 1.5, "1/2 cup parmesan", "p"), ("c", 9, "1 cup parmesan", "p"), ("d", 0.8, "1/4 cup", "p")]
+    assert set(quantity.volume_ratios(rows)) == {"c"}

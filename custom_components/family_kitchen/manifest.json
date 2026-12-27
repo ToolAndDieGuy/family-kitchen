@@ -1,0 +1,21 @@
+{
+  "domain": "family_kitchen",
+  "name": "Family Kitchen",
+  "codeowners": [
+    "@ToolAndDieGuy"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "llm",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/ToolAndDieGuy/family-kitchen",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/ToolAndDieGuy/family-kitchen/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.2.0"
+}
