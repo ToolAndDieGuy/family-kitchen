@@ -74,6 +74,9 @@ def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: Message) -> N
 
     @callback
     def send() -> None:
+        if kitchen.closed:
+            connection.send_message(websocket_api.event_message(msg["id"], {"closed": True}))
+            return
         view = {**kitchen.overview(msg.get("week")), "admin": connection.user.is_admin}
         connection.send_message(websocket_api.event_message(msg["id"], view))
 

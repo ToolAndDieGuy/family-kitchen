@@ -47,7 +47,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FamilyKitchenConfigEntry
 
 async def async_unload_entry(hass: HomeAssistant, entry: FamilyKitchenConfigEntry) -> bool:
     """Save and remove the sensors; the tool set is removed by its unload callback."""
-    await entry.runtime_data.kitchen.async_save_now()
+    await entry.runtime_data.kitchen.async_close()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

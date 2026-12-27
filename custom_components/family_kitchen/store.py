@@ -58,6 +58,7 @@ class Kitchen:
         self.data: Data = _empty(self.this_week())
         self._listeners: list[Callable[[], None]] = []
         self._warnings: dict[str, list[Data]] | None = None
+        self.closed = False
 
     @staticmethod
     def this_week() -> str:
@@ -69,9 +70,12 @@ class Kitchen:
         if saved := await self._store.async_load():
             self.data = {**_empty(self.this_week()), **saved}
 
-    async def async_save_now(self) -> None:
-        """Write any waiting change (used when unloading)."""
+    async def async_close(self) -> None:
+        """Write any waiting change, and tell open pages to ask again."""
         await self._store.async_save(self.data)
+        self.closed = True
+        for listener in list(self._listeners):
+            listener()
 
     async def async_delete(self) -> None:
         """Remove the saved data."""

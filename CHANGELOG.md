@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- A page left open, such as on a wall screen, recovers by itself after Home Assistant or the integration restarts.
+
 ## 0.2.1
 
 - Recipes can hold a description, the full ingredient wording and parts such as "For the dough". **Add recipe text from a

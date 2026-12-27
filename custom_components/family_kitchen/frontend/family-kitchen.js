@@ -127,31 +127,68 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 @media (max-width: 700px) { .two { grid-template-columns: 1fr; } .days { grid-template-columns: repeat(4, 1fr); } .top .btn { flex: 1 1 auto; } .top h1 { flex-basis: 100%; } }
 `;
 
-/* One live connection per page of the app, shared by the cards and kept per week. */
+/* One live connection per page of the app, shared by the cards and kept per week.
+ *
+ * A wall screen stays open for months, so this has to outlast restarts: it starts
+ * over whenever Home Assistant reconnects, and keeps trying while the integration
+ * is still loading. The last view stays on screen meanwhile.
+ */
+const RETRY = 4000;
 const feeds = new Map();
+function openFeed(connection, week, key) {
+  const feed = { connection, listeners: new Set(), view: null, error: null };
+  let run = 0, timer = null, off = null, closed = false;
+  const tell = () => feed.listeners.forEach((l) => l());
+  const again = () => { clearTimeout(timer); if (!closed) timer = setTimeout(start, RETRY); };
+  const drop = () => { off?.().catch(() => {}); off = null; };
+  async function start() {
+    clearTimeout(timer);
+    const mine = ++run;
+    drop();
+    try {
+      const stop = await connection.subscribeMessage(
+        (view) => {
+          if (mine !== run) return;
+          if (view.closed) { again(); return; }
+          feed.view = view;
+          feed.error = null;
+          tell();
+        },
+        { type: "family_kitchen/subscribe", ...(week ? { week } : {}) },
+        { resubscribe: false },
+      );
+      if (mine === run && !closed) off = stop; else stop().catch(() => {});
+    } catch (err) {
+      if (mine !== run || closed) return;
+      feed.error = err;
+      tell();
+      again();
+    }
+  }
+  connection.addEventListener("ready", start);
+  feed.close = () => {
+    closed = true;
+    run++;
+    clearTimeout(timer);
+    connection.removeEventListener("ready", start);
+    drop();
+    if (feeds.get(key) === feed) feeds.delete(key);
+  };
+  feeds.set(key, feed);
+  start();
+  return feed;
+}
 function follow(hass, week, listener) {
   const key = week || "";
   let feed = feeds.get(key);
-  if (!feed || feed.connection !== hass.connection) {
-    feed = { connection: hass.connection, listeners: new Set(), view: null, error: null };
-    feeds.set(key, feed);
-    const mine = feed;
-    mine.stop = hass.connection.subscribeMessage(
-      (view) => { mine.view = view; mine.error = null; mine.listeners.forEach((l) => l()); },
-      { type: "family_kitchen/subscribe", ...(week ? { week } : {}) },
-    );
-    mine.stop.catch((err) => { mine.error = err; mine.listeners.forEach((l) => l()); if (feeds.get(key) === mine) feeds.delete(key); });
-  }
+  if (!feed || feed.connection !== hass.connection) feed = openFeed(hass.connection, week, key);
   feed.listeners.add(listener);
   return {
     get view() { return feed.view; },
     get error() { return feed.error; },
     stop() {
       feed.listeners.delete(listener);
-      if (!feed.listeners.size) {
-        if (feeds.get(key) === feed) feeds.delete(key);
-        feed.stop.then((off) => off()).catch(() => {});
-      }
+      if (!feed.listeners.size) feed.close();
     },
   };
 }
@@ -199,8 +236,8 @@ class KitchenCard extends HTMLElement {
   _draw() {
     if (!this.feed) return;
     this._ink();
-    if (this.feed.error) { this.page.innerHTML = `<div class="note bad"><h2>Family Kitchen isn't answering</h2><p>Check that it is set up under Settings, Devices &amp; services.</p></div>`; return; }
     this.view = this.feed.view;
+    if (this.feed.error && !this.view) { this.page.innerHTML = `<div class="note"><h2>Waiting for Family Kitchen</h2><p>This page fills in by itself once Home Assistant has started. If it stays like this, check Family Kitchen under Settings, Devices &amp; services.</p></div>`; return; }
     if (!this.view) { this.page.innerHTML = `<p class="sub">Loading…</p>`; return; }
     if (!this.view.recipes.length) { this.page.innerHTML = this._nothing(); return; }
     this.draw();
