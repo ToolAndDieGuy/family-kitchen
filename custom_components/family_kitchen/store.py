@@ -20,10 +20,12 @@ from .rules import Data
 STORAGE_VERSION = 1
 SAVE_DELAY = 1
 IMPORT_FORMAT = "family_kitchen"
+TEXT_FORMAT = "family_kitchen_text"
+TEXT_FIELDS = ("written", "steps", "notes")
 
 RECIPE_FIELDS = {
     "id", "name", "servings", "batch", "effort", "tier", "meal_types", "protein", "total_time", "source",
-    "source_link", "pairs_with", "nutrition", "notion_url", "lines", "written", "steps", "notes",
+    "source_link", "pairs_with", "nutrition", "notion_url", "lines", "about", "written", "steps", "notes",
 }  # fmt: skip
 INGREDIENT_FIELDS = {
     "id", "name", "category", "unit", "package", "package_size", "on_hand", "had", "have_it", "staple",
@@ -275,13 +277,42 @@ class Kitchen:
 
     @callback
     def import_file(self, incoming: Data, replace: bool) -> dict[str, int]:
-        """Load a kitchen file. All of it or none of it."""
+        """Load a kitchen file, or add recipe text from one. All of it or none of it."""
+        if incoming.get("format") == TEXT_FORMAT:
+            return self._add_text(incoming)
         if self.data["recipes"] and not replace:
             raise KitchenError("There are recipes here already.")
         fresh = _read_file(incoming, self.this_week())
         self.data = fresh
         self._changed(recipes=True)
         return {key: len(fresh[key]) for key in ("recipes", "ingredients", "meals")}
+
+    @callback
+    def _add_text(self, incoming: Data) -> dict[str, int]:
+        """Add steps, notes and the full ingredient wording to recipes that are already here.
+
+        Shopping amounts, servings, dinners and approvals are never touched.
+        """
+        if incoming.get("version") != 1 or not isinstance(incoming.get("recipes"), list):
+            raise KitchenError("That recipe text file can't be read.")
+        updates: dict[str, Data] = {}
+        for entry in incoming["recipes"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+                raise KitchenError("That recipe text file can't be read. Nothing was changed.")
+            text = {key: entry.get(key) or [] for key in TEXT_FIELDS}
+            about = entry.get("about")
+            if not (about is None or isinstance(about, str)) or not all(
+                isinstance(lines, list) and all(isinstance(line, str) for line in lines) for lines in text.values()
+            ):
+                raise KitchenError("That recipe text file can't be read. Nothing was changed.")
+            if entry["id"] in self.data["recipes"]:
+                updates[entry["id"]] = {**text, "about": about}
+        if not updates:
+            raise KitchenError("None of the recipes in that file are here.")
+        for recipe_id, text in updates.items():
+            self.data["recipes"][recipe_id].update(text)
+        self._changed()
+        return {"text": len(updates)}
 
     def export_file(self) -> Data:
         """The whole kitchen as one file that can be loaded again."""

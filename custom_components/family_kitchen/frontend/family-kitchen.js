@@ -13,6 +13,8 @@ const RATINGS = ["Make again", "Fine", "Skip it"];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const num = (v) => String(Math.round(v * 100) / 100);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+// A line that starts with "# " names a part of the recipe, such as "For the dough".
+const part = (line) => (line.startsWith("# ") ? `<li class="part">${esc(line.slice(2))}</li>` : `<li>${esc(line)}</li>`);
 const link = (url) => (/^https?:\/\//i.test(url || "") ? url : null);
 const addDays = (iso, n) => {
   const d = new Date(iso + "T12:00:00");
@@ -40,7 +42,7 @@ button:disabled { opacity: .45; cursor: default; }
 .top h1 { font-size: clamp(24px, 2.2vw, 34px); font-weight: 500; line-height: 1.15; margin-right: auto; text-wrap: balance; }
 .sub { color: var(--soft); }
 .btn { min-height: 48px; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line); font-weight: 500; text-align: center; }
-.btn.go { background: var(--pick); border-color: var(--pick); color: var(--text-primary-color, #fff); }
+.btn.go { background: var(--pick); border-color: var(--pick); color: var(--on-pick, #fff); }
 .btn.on { border-color: var(--pick); box-shadow: inset 0 0 0 1px var(--pick); }
 .btn.small { min-height: 44px; padding: 8px 14px; }
 .note { padding: 14px 16px; border-left: 4px solid var(--pick); background: var(--secondary-background-color); margin-bottom: 20px; }
@@ -58,7 +60,7 @@ button:disabled { opacity: .45; cursor: default; }
 .day.today { background: var(--secondary-background-color); }
 .day > h2 { font-size: 18px; font-weight: 500; display: flex; justify-content: space-between; gap: 8px; margin-bottom: 12px; white-space: nowrap; }
 .day > h2 span { color: var(--soft); font-weight: 400; }
-.picked { display: block; width: 100%; background: var(--pick); color: var(--text-primary-color, #fff); border-radius: 12px; padding: 14px; margin-bottom: 8px; min-height: 104px; overflow-wrap: anywhere; }
+.picked { display: block; width: 100%; background: var(--pick); color: var(--on-pick, #fff); border-radius: 12px; padding: 14px; margin-bottom: 8px; min-height: 104px; overflow-wrap: anywhere; }
 .picked b { display: block; font-size: 20px; line-height: 1.2; font-weight: 500; }
 .picked i { font-style: normal; display: block; margin-top: 8px; font-size: 15px; }
 .picked.done { background: transparent; color: inherit; border: 1px solid var(--line); }
@@ -80,7 +82,7 @@ button:disabled { opacity: .45; cursor: default; }
 .tick { width: 52px; min-height: 60px; display: grid; place-items: center; }
 .tick::before { content: ""; width: 26px; height: 26px; border: 2px solid var(--soft); border-radius: 7px; }
 .tick::before { display: grid; place-items: center; font-size: 18px; line-height: 1; }
-.tick[aria-pressed=true]::before { content: "✓"; background: var(--pick); border-color: var(--pick); color: var(--text-primary-color, #fff); }
+.tick[aria-pressed=true]::before { content: "✓"; background: var(--pick); border-color: var(--pick); color: var(--on-pick, #fff); }
 .what { padding: 10px 0; min-width: 0; width: 100%; }
 .what b { font-weight: 500; font-size: 18px; }
 .what span { display: block; }
@@ -109,6 +111,9 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 .sheet h2 { font-size: 20px; font-weight: 500; margin: 24px 0 8px; }
 .two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px 40px; }
 .two li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.two li.part, .two ol li.part { font-weight: 500; font-size: 17px; padding: 16px 0 6px; border: 0; counter-increment: none; counter-set: s 0; }
+.two li.part:first-child { padding-top: 6px; }
+.two ol li.part::before { content: none; }
 .two ol { counter-reset: s; } .two ol li { counter-increment: s; border: 0; padding: 8px 0 8px 34px; position: relative; font-size: 18px; line-height: 1.5; }
 .two ol li::before { content: counter(s); position: absolute; left: 0; font-weight: 500; color: var(--pick); }
 .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -179,8 +184,21 @@ class KitchenCard extends HTMLElement {
     this._draw();
   }
   showWeek(week) { this.week = week; this._follow(); }
+  _ink() {
+    // Themes can set a pale main color with white text on it. Use whichever of black and white reads better.
+    const probe = document.createElement("i");
+    probe.style.cssText = "display:none;color:var(--primary-color)";
+    this.shadowRoot.append(probe);
+    const rgb = (getComputedStyle(probe).color.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+    probe.remove();
+    if (rgb.length < 3) return;
+    const [r, g, b] = rgb.map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    this.style.setProperty("--on-pick", 1.05 / (light + 0.05) >= 4.5 ? "#fff" : "#000");
+  }
   _draw() {
     if (!this.feed) return;
+    this._ink();
     if (this.feed.error) { this.page.innerHTML = `<div class="note bad"><h2>Family Kitchen isn't answering</h2><p>Check that it is set up under Settings, Devices &amp; services.</p></div>`; return; }
     this.view = this.feed.view;
     if (!this.view) { this.page.innerHTML = `<p class="sub">Loading…</p>`; return; }
@@ -224,7 +242,9 @@ class KitchenCard extends HTMLElement {
     let data;
     try { data = JSON.parse(await file.text()); } catch { this.toast("That file couldn't be read."); return; }
     const { ok, result } = await this.call("import", { file: data });
-    if (ok) this.toast(`Loaded ${count(result.recipes, "recipe")} and ${count(result.ingredients, "ingredient")}.`);
+    input.value = "";
+    if (ok && result.text) this.toast(`Added steps and ingredients to ${count(result.text, "recipe")}.`);
+    else if (ok) this.toast(`Loaded ${count(result.recipes, "recipe")} and ${count(result.ingredients, "ingredient")}.`);
   }
 
   /* Dialogs. this.open is a function that draws the current one, so a change redraws it in place. */
@@ -267,12 +287,13 @@ class KitchenCard extends HTMLElement {
     const url = link(r.source_link), notion = link(r.notion_url);
     return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1><button class="btn small" data-do="close">Close</button></header>
       <p class="sub">${esc(facts)}</p>
+      ${r.about ? `<p style="margin-top:8px;max-width:70ch">${esc(r.about)}</p>` : ""}
       ${r.history?.cooked ? `<p class="sub">Cooked ${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}” ${v > 1 ? v + " times" : ""}`).join("")}</p>` : ""}
       ${r.servings ? "" : `<div class="note warn" style="margin:16px 0 0"><h2>How many does this serve?</h2><p>Its ingredients can't go on the shopping list until this is filled in.</p><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings" data-set="servings_of" data-id="${id}"><button class="btn">Save</button></div></div>`}
       <h2>Cook it in the week of ${shortDate(this.view.week)}</h2>
       <div class="days">${DAYS.map((d) => `<button class="btn" data-do="plan" data-id="${id}" data-day="${d}" aria-label="${LONG[d]}">${d}</button>`).join("")}</div>
-      <div class="two"><section><h2>${this.edit ? "Shopping amounts" : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map((w) => `<li>${esc(w)}</li>`).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul></section>
-      <section><h2>Steps</h2>${r.steps.length ? `<ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : `<p class="sub">The steps haven't been copied over yet.${notion ? ` <a class="linkish" href="${esc(notion)}" target="_blank" rel="noopener noreferrer">Read them in Notion</a>` : ""}</p>`}
+      <div class="two"><section><h2>${this.edit ? "Shopping amounts" : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map(part).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul></section>
+      <section><h2>Steps</h2>${r.steps.length ? `<ol>${r.steps.map(part).join("")}</ol>` : `<p class="sub">The steps haven't been copied over yet.${notion ? ` <a class="linkish" href="${esc(notion)}" target="_blank" rel="noopener noreferrer">Read them in Notion</a>` : ""}</p>`}
       ${r.notes.length ? `<h2>Notes</h2><ul>${r.notes.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
       ${r.pairs_with ? `<h2>Goes well with</h2><p>${esc(r.pairs_with)}</p>` : ""}
       ${n.calories ? `<h2>Per serving</h2><p>${[`${num(n.calories)} calories`, n.protein && `${num(n.protein)} g protein`, n.carbs && `${num(n.carbs)} g carbs`, n.fat && `${num(n.fat)} g fat`].filter(Boolean).join(", ")}</p>` : ""}
@@ -411,7 +432,7 @@ class RecipesCard extends KitchenCard {
       && words.every((w) => (r.name + " " + (r.protein || "") + " " + r.items.join(" ")).toLowerCase().includes(w)));
     this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry" data-do="recipe" data-id="${r.id}"><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0]].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
     this.page.querySelector("#save")?.remove();
-    if (this.view.admin) this.page.insertAdjacentHTML("beforeend", `<div class="acts" id="save"><button class="btn small" data-do="save">Save a copy of everything</button></div>`);
+    if (this.view.admin) this.page.insertAdjacentHTML("beforeend", `<div class="acts" id="save"><button class="btn small" data-do="save">Save a copy of everything</button><button class="btn small" data-do="pickfile">Add recipe text from a file</button><input type="file" accept=".json,application/json" hidden data-file></div>`);
   }
   do_filter({ k, v }) { this.filter[k] = this.filter[k] === v ? null : v; this._list(); }
   async do_save() {
