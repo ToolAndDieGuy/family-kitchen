@@ -2,7 +2,7 @@
 
 Any logged-in person can plan dinners and approve the list. Loading and saving
 the whole kitchen is for administrators. AI apps can't reach these commands:
-they only get the tools in llm_api.py, which can't pick, approve or delete.
+they only get the tools in llm_api.py, which can't delete anything.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import voluptuous as vol
 
 from . import rules
 from .const import DOMAIN
+from .editing import Editor
 from .store import Kitchen, KitchenError
 
 type Message = dict[str, Any]
@@ -194,22 +195,170 @@ def ws_extra_again(kitchen: Kitchen, connection: Connection, msg: Message) -> No
     kitchen.extra_again(msg["run"])
 
 
+def _text(longest: int) -> vol.All:
+    return vol.All(str, vol.Length(max=longest))
+
+
+CATEGORY_FIELDS = {
+    vol.Optional("tier"): vol.In(rules.TIERS),
+    vol.Optional("effort"): vol.Any(None, vol.In(rules.EFFORTS)),
+    vol.Optional("protein"): vol.Any(None, _text(40)),
+    vol.Optional("batch"): vol.Any(None, vol.In((rules.WHOLE, rules.SCALE))),
+}
+TEXTS = vol.All([_text(5000)], vol.Length(max=200))
+RECIPE_FIELDS = {
+    **CATEGORY_FIELDS,
+    vol.Optional("name"): _text(200),
+    vol.Optional("servings"): vol.Any(None, NUMBER),
+    vol.Optional("meal_types"): vol.All([_text(40)], vol.Length(max=12)),
+    vol.Optional("about"): vol.Any(None, _text(5000)),
+    vol.Optional("total_time"): vol.Any(None, _text(100)),
+    vol.Optional("source"): vol.Any(None, _text(300)),
+    vol.Optional("source_link"): vol.Any(None, _text(1000)),
+    vol.Optional("pairs_with"): vol.Any(None, _text(1000)),
+    vol.Optional("nutrition"): {vol.In(("calories", "protein", "carbs", "fat")): vol.Any(None, NUMBER)},
+    vol.Optional("steps"): TEXTS,
+    vol.Optional("notes"): TEXTS,
+}
+
+
+@_command({vol.Required("type"): "family_kitchen/edit_recipe", vol.Required("recipe"): ID, vol.Required("changes"): RECIPE_FIELDS, vol.Optional("was"): dict})
+def ws_edit_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Change any of a recipe's own fields."""
+    return Editor(kitchen).edit_recipe(msg["recipe"], dict(msg["changes"]), msg.get("was"))
+
+
 @_command(
     {
-        vol.Required("type"): "family_kitchen/edit_recipe",
-        vol.Required("recipe"): ID,
-        vol.Required("changes"): vol.Schema(
-            {
-                vol.Optional("servings"): NUMBER,
-                vol.Optional("batch"): vol.Any(None, vol.In((rules.WHOLE, rules.SCALE))),
-                vol.Optional("tier"): vol.In(rules.TIERS),
-            }
-        ),
+        vol.Required("type"): "family_kitchen/edit_recipes",
+        vol.Required("recipes"): vol.All([ID], vol.Length(min=1, max=1000)),
+        vol.Optional("changes", default=dict): CATEGORY_FIELDS,
+        vol.Optional("meal"): {vol.Required("name"): _text(40), vol.Required("on"): bool},
     }
 )
-def ws_edit_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
-    """Change a recipe's servings, batch or tier."""
-    kitchen.edit_recipe(msg["recipe"], dict(msg["changes"]))
+def ws_edit_recipes(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Change the categories of several recipes together."""
+    return Editor(kitchen).edit_recipes(msg["recipes"], dict(msg["changes"]), msg.get("meal"))
+
+
+@_command({vol.Required("type"): "family_kitchen/undo", vol.Required("undo"): ID})
+def ws_undo(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Take a change back."""
+    Editor(kitchen).undo(msg["undo"])
+
+
+@_command({vol.Required("type"): "family_kitchen/new_recipe", vol.Required("name"): _text(200)})
+def ws_new_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Start an empty recipe."""
+    return {"id": Editor(kitchen).new_recipe(msg["name"])}
+
+
+@_command({vol.Required("type"): "family_kitchen/delete_recipe", vol.Required("recipe"): ID})
+def ws_delete_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Move a recipe to Recently deleted."""
+    Editor(kitchen).delete_recipe(msg["recipe"], connection.user.name or "Someone")
+
+
+@_command({vol.Required("type"): "family_kitchen/restore_recipe", vol.Required("recipe"): ID})
+def ws_restore_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Bring a deleted recipe back."""
+    Editor(kitchen).restore_recipe(msg["recipe"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/edit_written",
+        vol.Required("recipe"): ID,
+        vol.Required("index"): vol.All(int, vol.Range(min=0)),
+        vol.Optional("was"): vol.Any(None, _text(1000)),
+        vol.Optional("text"): vol.Any(None, _text(1000)),
+    }
+)
+def ws_edit_written(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Change, add or remove a line of the ingredient list, and what is bought for it."""
+    return Editor(kitchen).edit_written(msg["recipe"], msg["index"], msg.get("was"), msg.get("text"))
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/move_written",
+        vol.Required("recipe"): ID,
+        vol.Required("field"): vol.In(("written", "steps", "notes")),
+        vol.Required("index"): vol.All(int, vol.Range(min=0)),
+        vol.Required("was"): _text(5000),
+        vol.Required("to"): vol.All(int, vol.Range(min=0)),
+    }
+)
+def ws_move_written(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Change the order of the ingredients, steps or notes."""
+    return Editor(kitchen).move_written(msg["recipe"], msg["field"], msg["index"], msg["was"], msg["to"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/swap_line",
+        vol.Required("recipe"): ID,
+        vol.Required("line"): int,
+        vol.Required("ingredient"): vol.Any(None, ID),
+        vol.Required("new"): ID,
+        vol.Required("qty"): NUMBER,
+    }
+)
+def ws_swap_line(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Buy a different ingredient on a line."""
+    return Editor(kitchen).swap_line(msg["recipe"], msg["line"], msg["ingredient"], msg["new"], msg["qty"])
+
+
+@_command({vol.Required("type"): "family_kitchen/pantry"})
+def ws_pantry(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Every ingredient in full."""
+    return Editor(kitchen).pantry()
+
+
+NEW_INGREDIENT = {
+    vol.Required("name"): vol.All(str, vol.Length(min=1, max=100)),
+    vol.Required("category"): vol.In(rules.CATEGORIES),
+    vol.Required("unit"): vol.In(rules.UNITS),
+    vol.Required("package_size"): NUMBER,
+    vol.Optional("package", default=""): _text(100),
+    vol.Optional("staple", default=False): bool,
+}
+
+
+@_command({vol.Required("type"): "family_kitchen/new_ingredient", vol.Required("new"): NEW_INGREDIENT})
+def ws_new_ingredient(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Add an ingredient."""
+    return {"id": Editor(kitchen).new_ingredient(msg["new"])}
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/edit_ingredient",
+        vol.Required("ingredient"): ID,
+        vol.Required("changes"): {
+            vol.Optional("name"): _text(100),
+            vol.Optional("category"): vol.In(rules.CATEGORIES),
+            vol.Optional("unit"): vol.In(rules.UNITS),
+            vol.Optional("package"): vol.All(str, vol.Length(min=1, max=100)),
+            vol.Optional("package_size"): NUMBER,
+            vol.Optional("staple"): bool,
+            vol.Optional("have_it"): bool,
+            vol.Optional("size_checked"): bool,
+            vol.Optional("on_hand"): vol.Any(None, NUMBER),
+            vol.Optional("keeps"): vol.Any(None, _text(40)),
+            vol.Optional("notes"): vol.Any(None, _text(1000)),
+        },
+    }
+)
+def ws_edit_ingredient(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Change anything about an ingredient."""
+    Editor(kitchen).edit_ingredient(msg["ingredient"], dict(msg["changes"]))
+
+
+@_command({vol.Required("type"): "family_kitchen/delete_ingredient", vol.Required("ingredient"): ID})
+def ws_delete_ingredient(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Remove an ingredient nothing uses."""
+    Editor(kitchen).delete_ingredient(msg["ingredient"])
 
 
 @_command(
@@ -246,16 +395,7 @@ def ws_ingredients(kitchen: Kitchen, connection: Connection, msg: Message) -> An
         vol.Required("qty"): NUMBER,
         vol.Optional("wording", default=""): vol.All(str, vol.Length(max=300)),
         vol.Exclusive("ingredient", "what"): ID,
-        vol.Exclusive("new", "what"): vol.Schema(
-            {
-                vol.Required("name"): vol.All(str, vol.Length(min=1, max=100)),
-                vol.Required("category"): vol.In(rules.CATEGORIES),
-                vol.Required("unit"): vol.In(rules.UNITS),
-                vol.Required("package_size"): NUMBER,
-                vol.Optional("package", default=""): vol.All(str, vol.Length(max=100)),
-                vol.Optional("staple", default=False): bool,
-            }
-        ),
+        vol.Exclusive("new", "what"): NEW_INGREDIENT,
         vol.Optional("instead_of"): vol.Schema({vol.Required("line"): int, vol.Required("ingredient"): vol.Any(None, ID)}),
     }
 )
@@ -326,6 +466,18 @@ def async_register(hass: HomeAssistant) -> None:
         ws_approve,
         ws_withdraw,
         ws_edit_recipe,
+        ws_edit_recipes,
+        ws_undo,
+        ws_new_recipe,
+        ws_delete_recipe,
+        ws_restore_recipe,
+        ws_edit_written,
+        ws_move_written,
+        ws_swap_line,
+        ws_pantry,
+        ws_new_ingredient,
+        ws_edit_ingredient,
+        ws_delete_ingredient,
         ws_extra_add,
         ws_extra_change,
         ws_extra_house,

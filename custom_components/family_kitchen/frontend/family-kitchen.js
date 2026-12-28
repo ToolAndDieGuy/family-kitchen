@@ -328,6 +328,15 @@ class KitchenCard extends HTMLElement {
     else if (el.matches("[data-photo]")) { const file = el.files[0]; el.value = ""; if (file) this.addPhoto(el.dataset.photo, file); }
     else if (el.dataset.set) this["set_" + el.dataset.set]?.call(this, el.dataset, el.value.trim(), el);
   }
+  async do_save() {
+    const { ok, result } = await this.call("export");
+    if (!ok) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 1)], { type: "application/json" }));
+    a.download = `family-kitchen-${this.view.today}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
   do_pickfile() { this.shadowRoot.querySelector("[data-file]").click(); }
   async _load(input) {
     const file = input.files[0];
@@ -402,6 +411,11 @@ class KitchenCard extends HTMLElement {
   do_close() { this.dialog.close(); }
 
   do_recipe({ id }) { this.form = null; this.edit = false; this.show(() => this._recipe(id)); }
+  do_wholerecipe({ id }) {
+    this.dialog.close();
+    history.pushState(null, "", `/family_kitchen/recipes/${id}`);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
   do_edit() { this.edit = !this.edit; this.form = null; this._refresh(); }
 
   /* Adding an ingredient: find it, or describe a new one. */
@@ -517,7 +531,7 @@ class KitchenCard extends HTMLElement {
       ${this.edit ? `<h2>How much to make</h2><div class="acts"><button class="btn ${r.batch === "Scale to us" ? "" : "on"}" data-do="batch" data-id="${id}" data-value="Whole recipe">The whole recipe</button><button class="btn ${r.batch === "Scale to us" ? "on" : ""}" data-do="batch" data-id="${id}" data-value="Scale to us">Just enough for us (2.5)</button></div>
       <div class="step"><label for="sv">Recipe serves</label><input class="field" id="sv" type="number" inputmode="decimal" min="0" step="any" value="${r.servings ?? ""}" data-set="servings_of" data-id="${id}"></div>
       <h2>List</h2><div class="acts">${TIERS.map((t) => `<button class="btn ${r.tier === t ? "on" : ""}" data-do="tier" data-id="${id}" data-value="${t}">${t}</button>`).join("")}</div>` : ""}
-      <div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button>${r.photo && !this.edit ? "" : `<button class="btn" data-do="pickphoto">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${id}">`}${r.photo && this.edit ? `<button class="btn" data-do="nophoto" data-id="${id}">Remove the photo</button>` : ""}</div></div>`;
+      <div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button><button class="btn" data-do="wholerecipe" data-id="${id}">Edit everything</button>${r.photo && !this.edit ? "" : `<button class="btn" data-do="pickphoto">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${id}">`}${r.photo && this.edit ? `<button class="btn" data-do="nophoto" data-id="${id}">Remove the photo</button>` : ""}</div></div>`;
   }
 }
 
@@ -537,7 +551,8 @@ class DinnersCard extends KitchenCard {
       ${isCurrent && v.calendar_week >= next ? `<button class="btn go" data-do="newweek" data-week="${v.calendar_week}">Start the week of ${shortDate(v.calendar_week)}</button>` : isCurrent && v.shopping_week <= v.calendar_week ? `<button class="btn" data-do="newweek" data-week="${next}">Start next week</button>` : ""}</div>
       ${v.calendar.error ? `<div class="note warn"><p>${esc(v.calendar.error)}</p></div>` : ""}
       ${v.calendar.taken.length ? `<div class="note"><p>The family calendar already has a dinner on ${v.calendar.taken.map((t) => `${shortDate(t.date)} (${esc(t.title)})`).join(", ")}, so yours isn't shown there. Remove that one from the calendar to show yours.</p></div>` : ""}
-      <div class="week">${DAYS.map((d, i) => this._day(d, addDays(v.week, i), live.filter((m) => m.day === d), opened.has(d))).join("")}</div>`;
+      <div class="week">${DAYS.map((d, i) => this._day(d, addDays(v.week, i), live.filter((m) => m.day === d), opened.has(d))).join("")}</div>
+      ${v.orders.length ? `<details class="opts" data-day="orders" ${opened.has("orders") ? "open" : ""} style="margin-top:18px"><summary>What ${esc([...new Set(v.orders.map((o) => o.by))].join(" and "))} changed for you</summary><ul class="extra">${v.orders.map((o) => `<li><b style="font-weight:500">${esc(o.did)}</b><span class="sub" style="display:block">${esc(o.asked_by)}, ${new Date(o.at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: “${esc(o.words)}”</span></li>`).join("")}</ul></details>` : ""}`;
   }
   _day(day, date, meals, open) {
     const v = this.view;
@@ -613,7 +628,7 @@ class GroceriesCard extends KitchenCard {
       ${this.extra ? this._recipes(v) : ""}
       ${l.problems.length ? `<div class="note bad"><h2>Fix ${l.problems.length === 1 ? "this" : "these"} before approving</h2><ul>${l.problems.map((p) => `<li><b>${esc(p.title)}</b>${some(p)}: ${esc(p.text)}${p.recipe ? ` <button class="linkish" data-do="recipe" data-id="${p.recipe}">Open the recipe</button>` : ""}</li>`).join("")}</ul></div>` : ""}
       ${l.notices.length ? `<div class="note warn"><h2>Check before you shop</h2><ul>${l.notices.map((x) => `<li><b>${esc(x.title)}</b>${some(x)}: ${esc([x.review && `${x.review.by} ${x.review.new ? "added" : "changed"} this recipe and nobody has checked it yet.`, x.missing.length && `${x.missing.join("; ")} ${x.missing.length === 1 ? "isn't" : "aren't"} on this list.`, ...x.amounts].filter(Boolean).join(" "))} <button class="linkish" data-do="recipe" data-id="${x.recipe}">Open the recipe</button></li>`).join("")}</ul></div>` : ""}
-      ${a ? (stale ? `<div class="note warn"><h2>Changed since ${esc(a.by)} approved it ${when}</h2><ul>${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note"><h2>Approved by ${esc(a.by)}, ${when}</h2></div>`) : ""}
+      ${a ? (stale ? `<div class="note warn"><h2>Changed since ${esc(a.by)} approved it ${when}</h2><ul>${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note"><h2>Approved by ${esc(a.by)}, ${when}</h2>${a.words ? `<p>“${esc(a.words)}”</p>` : ""}</div>`) : ""}
       ${v.cart ? this._cart(v.cart) : ""}
       ${l.buy.length ? `<div class="aisles">${[...aisles].map(([name, items]) => `<section class="aisle"><h2>${esc(name)}</h2><ul>${items.map((x) => this._item(x)).join("")}</ul></section>`).join("")}</div>` : this.extra ? "" : `<p class="sub">Pick some dinners and their ingredients show up here.</p>`}
       ${staples.length || rest.length ? `<h2 class="sec" style="margin-top:12px">Already in the house?</h2><p class="sub" style="padding:8px 0">${this.extra ? "These recipes" : "These dinners"} also use the things below. Untick anything you're out of and it goes on the list.${this.extra ? " These ticks are separate from the week's." : ""}</p>
@@ -695,15 +710,6 @@ class RecipesCard extends KitchenCard {
     if (this.view.admin) this.page.insertAdjacentHTML("beforeend", `<div class="acts" id="save"><button class="btn small" data-do="save">Save a copy of everything</button><button class="btn small" data-do="pickfile">Add recipe text from a file</button><input type="file" accept=".json,application/json" hidden data-file></div>`);
   }
   do_filter({ k, v }) { this.filter[k] = this.filter[k] === v ? null : v; this._list(); }
-  async do_save() {
-    const { ok, result } = await this.call("export");
-    if (!ok) return;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 1)], { type: "application/json" }));
-    a.download = `family-kitchen-${this.view.today}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  }
 }
 
 const CARDS = [
@@ -716,3 +722,5 @@ for (const [tag, cls, name, description] of CARDS) {
   if (!customElements.get(tag)) customElements.define(tag, cls);
   if (!window.customCards.some((c) => c.type === tag)) window.customCards.push({ type: tag, name, description });
 }
+
+export { AISLES, DAYS, DinnersCard, EFFORTS, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, esc, link, num, shortDate };

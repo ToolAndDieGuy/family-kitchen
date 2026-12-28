@@ -29,6 +29,7 @@ LABELS = {
 }  # fmt: skip
 OPTIONS_A_DAY = 3
 WEEKS_AHEAD = 2
+ORDERS_KEPT = 50
 
 
 class Assistant:
@@ -207,9 +208,16 @@ class Assistant:
                 "next": "Fill the store cart from this list, then call report_cart with what the store's page shows for every item. Never check out.",
             }  # fmt: skip
             return out
-        out["next"] = "Don't shop yet. Someone in the family has to approve the list on the Groceries page in Home Assistant."
         if status != "not approved":
             out["changes"] = rules.changes(self.data["approvals"][week]["list"], current)
+        # What someone approves has to be the list they were shown, so the code goes with exactly this list.
+        out["list_code"] = current["fingerprint"]
+        out["next"] = "Don't shop yet. Show the family fix_first, check_first, the draft and what is assumed to be in the house. If one of them then tells you to approve it, use approve_list with this list_code. They can also approve it on the Groceries page."
+        out["check_first"] = [
+            f"{notice['title']}: " + " ".join([*(["Nobody has checked this recipe since it was added or changed."] if notice["review"] else []), *(f"{text} isn't on the list." for text in notice["missing"]), *notice["amounts"]])
+            for notice in self.kitchen.list_view(week)["list"]["notices"]
+        ]
+        out["assumed_in_the_house"] = [line["name"] for line in current["have"] if line["have_it"]]
         out["fix_first"] = [f"{problem['title']}: {problem['text']}" for problem in current["problems"]]
         out["draft_to_talk_about_only"] = [f"{line['name']}: {line['packages']} × {line['package']}" for line in current["buy"]]
         return out
@@ -301,12 +309,20 @@ class Assistant:
                 raise KitchenError(f"{other['name']} is already in the recipe book. Use correct_recipe to change it.")
         return name
 
-    @staticmethod
-    def _details(given: Data) -> Data:
+    def _category(self, name: str) -> str:
+        """A meal category the family uses. New ones are theirs to add."""
+        known = dict.fromkeys([*rules.MEALS, *(meal for recipe in self.data["recipes"].values() for meal in recipe.get("meal_types") or [])])
+        if (found := next((meal for meal in known if meal.lower() == name.strip().lower()), None)) is None:
+            raise KitchenError(f"There is no meal category “{name}”. Use one of: {', '.join(known)}.")
+        return found
+
+    def _details(self, given: Data) -> Data:
         """The plain facts of a recipe, tidied."""
         out = {key: given[key] for key in DETAILS if key in given}
         if out.get("servings") is not None:
             out["servings"] = _positive(out["servings"], "Servings")
+        if "meal_types" in out:
+            out["meal_types"] = list(dict.fromkeys(self._category(name) for name in out["meal_types"]))
         for key in ("steps", "notes"):
             if key in out:
                 out[key] = [text.strip() for text in out[key] if text.strip()]
@@ -510,7 +526,159 @@ class Assistant:
                     fix[recipe["name"]] = found
         self.kitchen.changed()
         where = "They are on the Dinners page now." if week == first else f"They show on the Dinners page under “Look at next week”, and become the plan once someone starts the week of {week}."
-        return {"saved": True, "week": week, "days": {day: [option["recipe"]["name"] for option in here] for day, here in by_day.items()}, "recipes_to_fix": fix, "next": f"{where} The family picks; suggestions aren't on the shopping list until then."}
+        return {"saved": True, "week": week, "days": {day: [option["recipe"]["name"] for option in here] for day, here in by_day.items()}, "recipes_to_fix": fix, "next": f"{where} Suggestions aren't on the shopping list until someone in the family picks them."}
+
+    # On the family's word
+
+    def _note(self, by: str, order: Data, did: str) -> None:
+        """Write down who asked for what, for the family to look back on."""
+        log = self.data.setdefault("orders", [])
+        log.insert(0, {"at": dt_util.utcnow().isoformat(), "by": by, "asked_by": order["asked_by"], "words": order["their_words"], "did": did})
+        del log[ORDERS_KEPT:]
+
+    def _dinner(self, week: str, day: str, recipe: Data | None, slots: tuple[str, ...], what: str) -> Data:
+        """The one dinner that is meant."""
+        here = [meal for meal in self.data["meals"].values() if meal["week"] == week and meal["day"] == day and meal["slot"] in slots and not meal.get("moved_to")]
+        if recipe is not None:
+            here = [meal for meal in here if meal.get("recipe") == recipe["id"]]
+        if len(here) != 1:
+            said = f"{recipe['name']} isn't {what}" if recipe else f"There isn't exactly one picked dinner ({len(here)} found), so say which recipe,"
+            raise KitchenError(f"{said} on {day} in the week of {week}. Read get_plan again.")
+        return here[0]
+
+    def _change(self, week: str, change: Data) -> str:
+        """One change to one dinner. Answers with what was done."""
+        do, day = change["do"], change["day"]
+        recipe = self._find("recipes", change["recipe"]) if change.get("recipe") else None
+        picked = (rules.CONFIRMED, rules.CARRY)
+        kitchen = self.kitchen
+        if do == "pick":
+            if recipe is None:
+                raise KitchenError("Say which recipe to pick.")
+            picks = self._picks(recipe, change.get("choices"))
+            if any(meal["week"] == week and meal["day"] == day and meal["slot"] in picked and meal.get("recipe") == recipe["id"] and not meal.get("moved_to") for meal in self.data["meals"].values()):
+                raise KitchenError(f"{recipe['name']} is already picked for {day}.")
+            offered = [meal for meal in self.data["meals"].values() if meal["week"] == week and meal["day"] == day and meal["slot"] in rules.EFFORTS and meal.get("recipe") == recipe["id"]]
+            if offered:
+                key = offered[0]["id"]
+                kitchen.meal(key, "confirm")
+            else:
+                others = [meal for meal in self.data["meals"].values() if meal["week"] == week and meal["day"] == day and meal["slot"] == rules.CONFIRMED and not meal.get("moved_to")]
+                if others and not change.get("beside_the_other"):
+                    raise KitchenError(f"{day} already has {self._title(others[0])}. Unpick that one first, or set beside_the_other if they want both.")
+                key = kitchen.add_meal(week, day, recipe["id"])
+            meal = self.data["meals"][key]
+            if picks:
+                meal["picks"] = picks
+            if change.get("servings") is not None:
+                kitchen.meal(key, "servings", change["servings"])
+            return f"{recipe['name']} picked for {day}"
+        if do == "leftovers":
+            kitchen.add_meal(week, day, None)
+            return f"Leftovers on {day}"
+        meal = self._dinner(week, day, recipe, picked, "a picked dinner")
+        name = self._title(meal)
+        if do == "unpick":
+            kitchen.meal(meal["id"], "put_back")
+            return f"{name} taken off {day}"
+        if do == "carry_over":
+            kitchen.meal(meal["id"], "carry_over")
+            return f"{name} moves to next week"
+        if do == "keep":
+            if meal["slot"] != rules.CARRY:
+                raise KitchenError(f"{name} isn't marked to move to next week.")
+            meal["slot"] = rules.CONFIRMED
+            return f"{name} stays in this week"
+        if do == "move":
+            if not change.get("to_day"):
+                raise KitchenError(f"Say which day to move {name} to.")
+            kitchen.meal(meal["id"], "move", change["to_day"])
+            return f"{name} moved from {day} to {change['to_day']}"
+        if do in ("cooked", "not_cooked"):
+            kitchen.meal(meal["id"], "cooked", do == "cooked")
+            if change.get("rating") and do == "cooked":
+                kitchen.meal(meal["id"], "rate", change["rating"])
+            return f"{name} marked {'cooked' if do == 'cooked' else 'not cooked'}" + (f", “{change['rating']}”" if change.get("rating") and do == "cooked" else "")
+        if do == "servings":
+            if change.get("servings") is None:
+                raise KitchenError(f"Say how many servings of {name}.")
+            kitchen.meal(meal["id"], "servings", change["servings"])
+            return f"{name} for {quantity.plain(change['servings'])}"
+        if meal.get("already_bought"):
+            raise KitchenError(f"{name} is already bought.")
+        found = self.data["recipes"].get(meal.get("recipe") or "")
+        if not change.get("choices") or found is None:
+            raise KitchenError(f"Say which choices to use for {name}.")
+        picks = self._picks(found, change["choices"])
+        groups = {rules.split_choice(pick)[0] for pick in picks}  # type: ignore[index]
+        meal["picks"] = [*(pick for pick in meal.get("picks") or [] if (rules.split_choice(pick) or ("",))[0] not in groups), *picks]
+        return f"{name}: {', '.join(picks)}"
+
+    @callback
+    def change_dinners(self, week: str | None, wanted: list[Data], order: Data, by: str) -> Data:
+        """Pick, move and settle dinners the way someone asked. All of it or none of it."""
+        week = week or self.data["shopping_week"]
+        if week < self.data["shopping_week"] or week > rules.next_week(self.data["shopping_week"]):
+            raise KitchenError(f"Only the week of {self.data['shopping_week']} and the one after it can be changed.")
+        before = copy.deepcopy(self.data["meals"])
+        try:
+            did = [self._change(week, change) for change in wanted]
+        except KitchenError:
+            self.data["meals"] = before
+            self.kitchen.changed()
+            raise
+        self._note(by, order, "; ".join(did))
+        self.kitchen.changed()
+        return {"saved": True, "did": did, "list": self._list_status(week), "next": "Tell them what changed. If the list isn't approved, it has to be approved before anyone shops."}
+
+    @callback
+    def begin_week(self, week: str, leave: bool, order: Data, by: str) -> Data:
+        """Start a week, once last week's dinners are settled."""
+        old = self.data["shopping_week"]
+        if week != rules.next_week(old) and week != self.kitchen.this_week():
+            raise KitchenError(f"The week of {old} is the current one. Start the week of {rules.next_week(old)}.")
+        loose = [self._title(meal) for meal in self.data["meals"].values() if meal["week"] == old and meal["slot"] == rules.CONFIRMED and meal["type"] != rules.LEFTOVERS and not meal.get("cooked")]
+        if loose and not leave:
+            raise KitchenError(f"These were picked but not marked cooked: {', '.join(loose)}. Ask about each one, then use change_dinners with cooked or carry_over. One that stays behind is bought again if it's picked later.")
+        moved = self.kitchen.start_week(week)
+        self._note(by, order, f"Started the week of {week}")
+        self.kitchen.changed()
+        return {"saved": True, "week": week, "carried_over": moved, "next": "Carried dinners keep their day of the week and aren't bought again. Move them with change_dinners if they said another day."}
+
+    @callback
+    def set_list(self, name: str, tier: str, order: Data, by: str) -> Data:
+        """Put a recipe in Favorites, To try or Bulk."""
+        recipe = self._find("recipes", name)
+        if recipe.get("tier") == tier:
+            raise KitchenError(f"{recipe['name']} is already in {tier}.")
+        self._note(by, order, f"{recipe['name']}: {recipe.get('tier')} → {tier}")
+        recipe["tier"] = tier
+        self.kitchen.changed(recipes=True)
+        return {"saved": True, "recipe": recipe["name"], "tier": tier}
+
+    @callback
+    def approve_list(self, week: str | None, code: str | None, take_back: bool, order: Data, by: str) -> Data:
+        """Approve exactly the list someone was shown, on their word."""
+        week = week or self.data["shopping_week"]
+        name = "the extra list" if week == rules.EXTRA else f"the list for the week of {week}"
+        if take_back:
+            if week not in self.data["approvals"]:
+                raise KitchenError(f"{name[0].upper()}{name[1:]} isn't approved.")
+            self.kitchen.withdraw(week)
+            self._note(by, order, f"Took back the approval of {name}")
+            self.kitchen.changed()
+            return {"saved": True, "status": "not approved"}
+        if self._list_status(week) == "approved":
+            raise KitchenError(f"{name[0].upper()}{name[1:]} is already approved.")
+        if not code:
+            raise KitchenError("Give the list_code from get_shopping_list, for the list they were shown.")
+        if code != rules.shopping_list(self.data, week)["fingerprint"]:
+            raise KitchenError("The list has changed since it was read, or that isn't its code. Read get_shopping_list again, show them the new list and ask again.")
+        self.kitchen.approve(week, code, f"{order['asked_by']}, through {by}")
+        self.data["approvals"][week]["words"] = order["their_words"]
+        self._note(by, order, f"Approved {name}")
+        self.kitchen.changed()
+        return {"saved": True, **self.shopping_list(week)}
 
     @callback
     def shop_for(self, wanted: list[Data], add: bool, by: str) -> Data:
@@ -535,7 +703,7 @@ class Assistant:
                 for meal in rules.extra_meals(self.data)
             ],
             **out,
-            "next": "Ask the family to tick what they already have and approve the list, on the Groceries page under Extra shopping. Then read it with get_shopping_list and week 'extra'.",
+            "next": "Ask the family what they already have, which they tick on the Groceries page under Extra shopping, and whether they approve the list. Then read it with get_shopping_list and week 'extra'.",
         }
 
     def _picks(self, recipe: Data, wanted: list[str] | None) -> list[str]:

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0
+
+- **Family Kitchen is its own app in the sidebar**, with Dinners, Groceries, Recipes and Ingredients. The dashboard cards still work.
+- **Every recipe field can be edited where it stands**: name, description, list, meal, effort, main ingredient, servings, time,
+  source, nutrition, ingredients, steps and notes. Each change can be undone from the message that follows it.
+- Recipes as a table or a gallery, with filters, sorting, and changes to several recipes at once. Meals and main ingredients can have new names.
+- Changing the wording of an ingredient changes what is bought for it. When the amount can't be worked out, it asks.
+- Start a new recipe, or delete one. The last 30 deleted recipes can be brought back.
+- **Ingredients**: change aisles, package sizes and what is always kept. Changing the unit converts every recipe that uses it.
+- **AI apps can act on your word**: pick, move, carry over and settle dinners, start a week, make a Favorite, and approve the exact list
+  you were shown. Who asked and what they said is written down on the Dinners page.
+- AI apps can use meal categories the family has added, but can't add their own.
+
 ## 0.5.0
 
 - Choices: an ingredient can have more than one version, such as beef or venison, or canned or homemade beans. Pick one

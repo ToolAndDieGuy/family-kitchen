@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Family Kitchen",
-        "description": "This adds the family's recipes, weekly dinners and shopping list, with cards for your dashboards. It also adds a tool set for AI apps such as Claude, which can only read until you allow changes in the settings. Removing Family Kitchen deletes its recipes and plans, so save a copy first (Recipes page, Save a copy)."
+        "description": "This adds the family's recipes, weekly dinners and shopping list, as an app in the sidebar and as cards for your dashboards. It also adds a tool set for AI apps such as Claude, which can only read until you allow changes in the settings. Removing Family Kitchen deletes its recipes and plans, so save a copy first (Recipes page, Save a copy)."
       }
     }
   },
@@ -38,7 +38,7 @@
         "data_description": {
           "calendar_list": "For Family Hub, choose Family Meal Plan. Leave empty to show dinners nowhere else; the ones already sent are removed.",
           "meal_row": "Which of the calendar's meal rows is dinner. With Breakfast, Lunch and Dinner, that is 3.",
-          "ai_changes": "Off: a connected app such as Claude can only read. On: it can also add and correct recipes, suggest dinners and report the store cart. It can never pick a dinner, approve the list, delete a recipe or make one a Favorite."
+          "ai_changes": "Off: a connected app such as Claude can only read. On: it can add and correct recipes, suggest dinners and report the store cart. When one of you tells it to, it can also pick, move and settle dinners, start a week, make a recipe a Favorite and approve a list. Those are written down with who asked and what they said. It can never delete a recipe or control a device."
         }
       }
     }

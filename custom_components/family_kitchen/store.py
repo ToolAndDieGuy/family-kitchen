@@ -44,7 +44,7 @@ class KitchenError(HomeAssistantError):
 
 
 def _empty(week: str) -> Data:
-    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}, "carts": {}, "sizes": {}, "extra": _no_extra()}
+    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}, "carts": {}, "sizes": {}, "extra": _no_extra(), "trash": [], "orders": []}
 
 
 def _no_extra(past: list[Data] | None = None) -> Data:
@@ -67,6 +67,8 @@ class Kitchen:
         self._listeners: list[Callable[[], None]] = []
         self._warnings: dict[str, list[Data]] | None = None
         self.closed = False
+        # The latest changes people made, for taking one back. Not saved: a restart settles them.
+        self.undo: dict[str, Data] = {}
         # Set by the calendar bridge, shown on the Dinners page.
         self.calendar_status: Data = {"on": False, "taken": [], "error": None}
 
@@ -133,10 +135,10 @@ class Kitchen:
         missing = {key: found for key, recipe in self.data["recipes"].items() if (found := rules.missing_lines(self.data, recipe))}
         extra = self.data["extra"]
         return {
-            **self._list_view(week, missing),
+            **self.list_view(week, missing),
             "week": week,
             "extra": {
-                **self._list_view(rules.EXTRA, missing),
+                **self.list_view(rules.EXTRA, missing),
                 "recipes": [
                     {**meal, "makes": rules.servings_to_make(meal, recipe), "choices": rules.choices(recipe, meal["picks"])}
                     for meal in rules.extra_meals(self.data)
@@ -154,9 +156,11 @@ class Kitchen:
             ],
             "next_week_ideas": sum(meal["week"] == rules.next_week(self.data["shopping_week"]) and meal["slot"] in rules.EFFORTS for meal in self.data["meals"].values()),
             "calendar": self.calendar_status,
+            "orders": self.data["orders"][:20],
+            "trash": [{"id": entry["recipe"]["id"], "name": entry["recipe"]["name"], "at": entry["at"], "by": entry["by"]} for entry in self.data["trash"]],
             "recipes": [
                 {
-                    **{key: recipe.get(key) for key in ("id", "name", "servings", "effort", "tier", "meal_types", "protein", "total_time", "photo")},
+                    **{key: recipe.get(key) for key in ("id", "name", "servings", "effort", "tier", "meal_types", "protein", "total_time", "photo", "source", "batch")},
                     "items": sorted({self.data["ingredients"][line["ingredient"]]["name"] for line in recipe["lines"] if line.get("ingredient") in self.data["ingredients"]}),
                     "warnings": len(warnings.get(recipe["id"], [])),
                     "missing": len(missing.get(recipe["id"], [])),
@@ -167,8 +171,10 @@ class Kitchen:
             ],
         }  # fmt: skip
 
-    def _list_view(self, week: str, missing: dict[str, list[str]]) -> Data:
+    def list_view(self, week: str, missing: dict[str, list[str]] | None = None) -> Data:
         """One shopping list, with what to check, its approval and its cart."""
+        if missing is None:
+            missing = {key: found for key, recipe in self.data["recipes"].items() if (found := rules.missing_lines(self.data, recipe))}
         current = rules.shopping_list(self.data, week)
         approval = self.data["approvals"].get(week)
         warnings = self.warnings
@@ -180,7 +186,7 @@ class Kitchen:
         return {
             "list": current,
             "cart": self._cart(week, current),
-            "approval": approval and {"by": approval["by"], "at": approval["at"], "changes": rules.changes(approval["list"], current)},
+            "approval": approval and {"by": approval["by"], "at": approval["at"], "words": approval.get("words"), "changes": rules.changes(approval["list"], current)},
         }
 
     def _cart(self, week: str, current: Data) -> Data | None:
@@ -199,7 +205,7 @@ class Kitchen:
             lines.append({**line, "name": item.get("name"), "unit": item.get("unit"), "staple": item.get("staple")})
         everything = list(self.data["ingredients"].values())
         missing = [{"text": text, **quantity.suggest(text, everything)} for text in rules.missing_lines(self.data, recipe)]
-        return {**recipe, "lines": lines, "choices": rules.choices(recipe), "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id)}
+        return {**recipe, "lines": lines, "choices": rules.choices(recipe), "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id), **rules.rows(self.data, recipe)}
 
     def _recipe(self, recipe_id: str) -> Data:
         if (recipe := self.data["recipes"].get(recipe_id)) is None:
@@ -406,16 +412,6 @@ class Kitchen:
     # Recipes
 
     @callback
-    def edit_recipe(self, recipe_id: str, changes: Data) -> None:
-        """Change a recipe's servings, batch or tier."""
-        recipe = self._recipe(recipe_id)
-        if "servings" in changes:
-            changes["servings"] = _positive(changes["servings"], "Servings")
-        recipe.update(changes)
-        self._by_hand(recipe, "servings" if "servings" in changes else "")
-        self.changed(recipes=True)
-
-    @callback
     def set_photo(self, recipe_id: str, photo: str | None) -> None:
         """Show a picture on a recipe, and throw away the one it replaces."""
         recipe = self._recipe(recipe_id)
@@ -537,8 +533,11 @@ class Kitchen:
         if qty is not None:
             lines[index]["qty"] = _positive(qty, "The amount")
             lines[index]["checked"] = True
+            lines[index].pop("ask", None)
         if checked is not None:
             lines[index]["checked"] = checked
+            if checked:
+                lines[index].pop("ask", None)
         self._by_hand(self._recipe(recipe_id), "lines")
         self.changed(recipes=True)
 
@@ -604,6 +603,8 @@ class Kitchen:
         fresh = _read_file(incoming, self.this_week())
         # What is on the calendar was put there by this kitchen, whatever file is loaded.
         fresh["calendar"] = self.data["calendar"]
+        # The record of what AI apps were told to do, and deleted recipes, aren't part of a file.
+        fresh["orders"], fresh["trash"] = self.data["orders"], self.data["trash"]
         self.data = fresh
         self.changed(recipes=True)
         return {key: len(fresh[key]) for key in ("recipes", "ingredients", "meals")}
@@ -701,6 +702,7 @@ def _read_file(incoming: Data, week: str) -> Data:
                         "qty": _number(line.get("qty"), f"{recipe['name']}: {line.get('as_written')}"),
                         "as_written": line.get("as_written"),
                         "checked": bool(line.get("checked")),
+                        **({"ask": str(line["ask"])} if line.get("ask") else {}),
                         **({"choice": ": ".join(found), "usual": bool(line.get("usual"))} if (found := rules.split_choice(line.get("choice"))) else {}),
                     }
                 )

@@ -12,7 +12,7 @@ import json
 import math
 from typing import Any
 
-from .quantity import check_wording, plain, unlisted, volume_ratios
+from .quantity import check_wording, names as names_item, overlap, plain, unlisted, volume_ratios
 
 type Data = dict[str, Any]
 
@@ -26,6 +26,7 @@ SLOTS = (CONFIRMED, *EFFORTS, LEFTOVERS, CARRY)
 TIERS = ("Favorites", "To try", "Bulk")
 # The name of the list for shopping outside the weekly plan, where the others are named by their Monday.
 EXTRA = "extra"
+MEALS = ("Dinner", "Breakfast", "Lunch", "Snack", "Drink")
 RATINGS = ("Make again", "Fine", "Skip it")
 WHOLE = "Whole recipe"
 SCALE = "Scale to us"
@@ -270,6 +271,9 @@ def amount_warnings(data: Data) -> dict[str, list[Data]]:
             item = data["ingredients"].get(line.get("ingredient") or "")
             if item is None or line.get("qty") is None or line.get("checked"):
                 continue
+            if line.get("ask"):
+                out.setdefault(recipe["id"], []).append({"line": index, "text": line["ask"]})
+                continue
             reads = check_wording(line.get("as_written"), line["qty"], item.get("unit"))
             if reads:
                 text = f"{item['name']}: shopping uses {plain(line['qty'])} {item['unit']}, but “{line['as_written']}” reads as {reads}."
@@ -291,6 +295,52 @@ def missing_lines(data: Data, recipe: Data) -> list[str]:
     lines = [f"{line.get('as_written') or ''} {names.get(line.get('ingredient') or '', {}).get('name', '')}" for line in recipe.get("lines", [])]
     ignored = set(recipe.get("ignored") or [])
     return [text for text in unlisted(recipe.get("written") or [], lines) if text not in ignored]
+
+
+def rows(data: Data, recipe: Data) -> Data:
+    """The recipe's ingredient list with what is bought for each line of it.
+
+    {rows: [{text, heading, lines}], loose: [lines that belong to none]}. The recipe's words and
+    the shopping lines are kept apart, so this works out which belong together: the same wording
+    first, then the ingredient's name in the wording, then the most words in common.
+    """
+    written = recipe.get("written") or []
+    lines = recipe.get("lines") or []
+    out = [{"text": text, "heading": text.startswith("# "), "lines": []} for text in written]
+    left = set(range(len(lines)))
+    name = [data["ingredients"].get(line.get("ingredient") or "", {}).get("name") or "" for line in lines]
+
+    def put(at: int, line: int) -> None:
+        out[at]["lines"].append(line)
+        left.discard(line)
+
+    for line in range(len(lines)):
+        for at, row in enumerate(out):
+            if not row["heading"] and row["text"] == lines[line].get("as_written"):
+                put(at, line)
+                break
+    for line in sorted(left):
+        fits = [at for at, row in enumerate(out) if not row["heading"] and name[line] and names_item(name[line], row["text"])]
+        if fits:
+            # “2 tbsp butter” and “butter for the pan” can share one line. Two lines for butter take one each.
+            best = max(fits, key=lambda at: (overlap(lines[line].get("as_written") or "", out[at]["text"]), -len(out[at]["lines"]), -at))
+            own = [at for at in fits if not out[at]["lines"]]
+            for at in own if len([other for other in left if name[other] == name[line]]) <= 1 else [best]:
+                put(at, line)
+            if line in left:
+                put(best, line)
+    for line in sorted(left):
+        words = f"{lines[line].get('as_written') or ''} {name[line]}"
+        # A line that already has its ingredient isn't a guess's to take: powdered sugar stays off “1½ cups sugar”.
+        scored = [(overlap(words, row["text"]), -at) for at, row in enumerate(out) if not row["heading"] and not row["lines"]]
+        if scored and max(scored)[0] >= 0.2:
+            put(-max(scored)[1], line)
+    # The other versions of a choice go where the usual one is.
+    groups = {found[0]: at for at, row in enumerate(out) for line in row["lines"] if (found := split_choice(lines[line].get("choice")))}
+    for line in sorted(left):
+        if (found := split_choice(lines[line].get("choice"))) and found[0] in groups:
+            put(groups[found[0]], line)
+    return {"rows": out, "loose": sorted(left)}
 
 
 def dinners_by_day(data: Data, first_week: str) -> dict[str, Data]:

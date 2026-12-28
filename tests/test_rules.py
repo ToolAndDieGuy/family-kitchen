@@ -412,3 +412,40 @@ def test_the_extra_list_follows_choices():
     data["extra"] = {"recipes": [{"id": "x", "recipe": "loaf", "servings": 8, "picks": ["Meat: Beef", "Meat: Venison"]}], "house": {}, "past": []}
     need = {line["ingredient"]: line["need"] for line in rules.shopping_list(data, rules.EXTRA)["buy"]}
     assert need == {"beef": 2, "venison": 2, "canned": 2, "onion": 2}
+
+
+@pytest.mark.parametrize(
+    ("was", "text", "times"),
+    [
+        ("2 cups spinach", "4 cups baby spinach", 2),
+        ("1 1/2 lbs salmon, cut into 4 slices", "3 lb salmon", 2),
+        ("1 (8-ounce) block cream cheese", "2 (8-ounce) blocks cream cheese", 2),
+        ("1 cup milk", "8 tbsp milk", 0.5),
+        ("3 garlic cloves, minced", "3 garlic cloves, sliced", 1),
+        ("1 can beans", "1 cup beans", None),
+        ("1 can beans", "2 cups beans", None),
+        ("1 cup plus 2 tbsp flour", "2 cups flour", None),
+        ("salt to taste", "1 tsp salt", None),
+    ],
+)
+def test_new_wording_scales_the_amount_only_when_it_is_sure(was, text, times):
+    assert quantity.scale(was, text) == (times if times is None else pytest.approx(times))
+
+
+def test_rows_put_each_shopping_line_with_its_wording():
+    items = {key: {**item(key), "name": name} for key, name in [("s", "Sugar"), ("p", "Powdered sugar"), ("b", "Butter"), ("r", "Rotini"), ("v", "Venison, ground"), ("g", "Ground beef")]}
+    made = recipe("cake", 4, ("s", 1.5, "1½ cups sugar"), ("p", 0.75, "¾ cup powdered sugar"), ("b", 3, "2 tbsp butter, plus more for the pan"), ("r", 14, "4 cups spiral noodles"), ("g", 1, "1 lb beef"), ("v", 1, "1 lb beef (venison instead)"))
+    made["lines"][4].update(choice="Meat: Beef", usual=True)
+    made["lines"][5].update(choice="Meat: Venison", usual=False)
+    made["written"] = ["# Cake", "1½ cups sugar", "2 tbsp butter", "Butter for the pan", "4 cups spiral noodles", "1 lb beef"]
+    found = rules.rows({"ingredients": items}, made)
+    assert [row["lines"] for row in found["rows"]] == [[], [0], [2], [2], [3], [4, 5]]
+    assert found["loose"] == [1], "powdered sugar must not follow a change to the sugar"
+
+
+def test_a_question_about_an_amount_is_shown_until_it_is_settled():
+    data = {"ingredients": {"a": item("a")}, "recipes": {"r": recipe("r", 2, ("a", 4, "4 oz a"))}}
+    data["recipes"]["r"]["lines"][0]["ask"] = "The recipe now says 8 oz."
+    assert rules.amount_warnings(data)["r"][0]["text"] == "The recipe now says 8 oz."
+    data["recipes"]["r"]["lines"][0]["checked"] = True
+    assert not rules.amount_warnings(data)

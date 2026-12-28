@@ -26,6 +26,8 @@ _ALIASES = {
 _NUM = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d*\.\d+|\d+\s*[¼½¾⅓⅔⅛⅜⅝⅞⅙⅕]|\d+|[¼½¾⅓⅔⅛⅜⅝⅞⅙⅕])"
 _AMOUNT = re.compile(rf"(?P<a>{_NUM})(?:\s*(?:-|–|to)\s*(?P<b>{_NUM}))?[\s-]*(?P<unit>[A-Za-z]+)?")
 
+_LEADS = re.compile(rf"\s*{_NUM}")
+
 # How far the stored amount may sit from the wording before it is questioned.
 TOLERANCE = 0.12
 
@@ -186,6 +188,52 @@ def unlisted(written: list[str], lines: list[str]) -> list[str]:
         if (words and not words & known) or (not words and not {w for w in re.findall(r"[a-zà-ÿ]{3,}", text.lower())} & plain_known):
             out.append(text)
     return out
+
+
+def to_buy(text: str) -> bool:
+    """Whether this wording is something a recipe has to be shopped for."""
+    return not _NEVER_MISSING.search(text)
+
+
+def names(item: str, text: str) -> bool:
+    """Whether the wording names this ingredient: “3 garlic cloves, minced” names Garlic."""
+    wanted = _words(item)
+    return wanted <= _words(text) if wanted else item.lower() in text.lower()
+
+
+def overlap(line: str, text: str) -> float:
+    """How much two wordings have in common, from 0 to 1."""
+    a, b = _words(line), _words(text)
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def scale(was: str, text: str) -> float | None:
+    """How many times as much the new wording asks for. None when that can't be told for sure."""
+    old, new = amounts(was), amounts(text)
+    if old == new:
+        return 1
+    if not old or not new:
+        return None
+    different = [at for at, pair in enumerate(zip(old, new, strict=False)) if pair[0] != pair[1]]
+    if len(old) == len(new) and len(different) == 1:
+        # “1 (8-ounce) block” to “2 (8-ounce) blocks”: only the count moved.
+        at = different[0]
+    elif _LEADS.match(was) and _LEADS.match(text) and not re.search(r"\bplus\b|\+", f"{was} {text}", re.I) and old[0][2] and new[0][2]:
+        # “1½ lb salmon, cut into 4 slices” to “3 lb salmon”: what it opens with is how much.
+        at = 0
+    else:
+        return None
+    (_, before, unit), (_, after, target) = old[at], new[at]
+    turned = convert(after, target, unit)
+    if not before or turned is None or (not unit and at == 0 and _plain_unit(was) != _plain_unit(text)):
+        return None
+    return turned / before
+
+
+def _plain_unit(text: str) -> str:
+    """The word straight after the amount, such as can or bunch."""
+    found = _AMOUNT.search(text)
+    return re.sub(r"(?:es|s)$", "", (found["unit"] or "").lower()) if found else ""
 
 
 def suggest(text: str, ingredients: list[dict]) -> dict:

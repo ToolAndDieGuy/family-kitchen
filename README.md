@@ -45,8 +45,12 @@ Kitchen → Configure** and it can also:
 - **Report the store cart.** It passes on the products, sizes and counts from the store's page. Home Assistant works out
   what is short, missing, too much or replaced, and shows it on the Groceries page.
 
-It has no tool to pick a dinner, approve a list, delete a recipe, make one a Favorite, tick off the pantry or control a
-device. The shopping list is only given out while an approval stands: if the list changes, it has to be approved again.
+When someone in the family tells it to, it can also **pick, move and settle dinners**, **start a week**, **make a recipe a Favorite**
+and **approve a list**. It has to say who asked and what they said, which is kept at the bottom of the Dinners page and shown with the
+approval. Home Assistant can't check that someone really said it, so look there if something surprises you. An approval covers only the
+exact list the app was given: if the list changes, it has to be approved again.
+
+It has no tool to delete a recipe, tick off the pantry or control a device. The shopping list is only given out while an approval stands.
 New and changed recipes are marked until someone taps **Looks right**.
 
 Home Assistant requires an administrator login for that address, so give the app its own user. The limits above are those
@@ -66,9 +70,17 @@ of this address, not of the login: keep that login for this connection only. Del
 
 Then go to **Settings → Devices & services → Add integration → Family Kitchen**.
 
-## Add the pages
+## Open it
 
-Give your dashboard one view per page, of the type *Panel (single card)*, with one of these cards:
+**Family Kitchen** appears in the sidebar. Click a field to change it: it saves when you leave it, and you can undo from the message
+that follows. Everyone who can log in to Home Assistant can edit. An empty kitchen asks an administrator for a kitchen file.
+
+To hide it from the sidebar, use Home Assistant's own sidebar settings.
+
+## On a dashboard
+
+To put the pages on a dashboard as well, such as a wall screen, give it one view per page, of the type *Panel (single card)*,
+with one of these cards:
 
 ```yaml
 type: custom:family-kitchen-dinners-card
@@ -76,7 +88,7 @@ type: custom:family-kitchen-groceries-card
 type: custom:family-kitchen-recipes-card
 ```
 
-The empty page asks an administrator for a kitchen file. **Save a copy of everything** on the Recipes page makes the
+**Save a copy of everything** on the Recipes page makes the
 same kind of file, so nothing is locked in. Removing the integration deletes its data: save a copy first.
 
 ## Connect Claude
