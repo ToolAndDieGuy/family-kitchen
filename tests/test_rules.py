@@ -382,3 +382,33 @@ def test_tidy_choices():
     rules.tidy_choices(loaf)
     assert [line.get("usual") for line in loaf["lines"]] == [True, False, False, None, None, None]
     assert bought(data)[0] == {"beef": 2, "beans": 16, "cumin": 1, "onion": 1}
+
+
+# Shopping outside the plan
+
+
+def test_the_extra_list_keeps_to_itself():
+    data = kitchen(
+        [item("ham", "lb", 5), item("oil", staple=True, have_it=False), item("sugar", staple=True, have_it=True, first_time=True), item("salt", staple=True, have_it=True)],
+        [recipe("party", 8, ("ham", 8, ""), ("oil", 1, ""), ("sugar", 2, ""), ("salt", 1, "")), recipe("a", 4, ("ham", 2, ""))],
+        [meal("m", "a")],
+    )
+    data["extra"] = {"recipes": [], "house": {}, "past": []}
+    week = rules.shopping_list(data, WEEK)
+    assert rules.shopping_list(data, rules.EXTRA)["buy"] == []
+    data["extra"]["recipes"].append({"id": "x", "recipe": "party", "servings": None, "picks": []})
+    # Staples start ticked whatever the week says, except one that was never bought.
+    assert buy(data, rules.EXTRA) == {"ham": 2, "sugar": 1}
+    data["extra"]["recipes"][0]["servings"] = 4
+    data["extra"]["house"] = {"ham": {"on_hand": 1}, "salt": {"have_it": False}, "sugar": {"have_it": True}}
+    assert buy(data, rules.EXTRA) == {"ham": 1, "salt": 1}
+    # The week's list never moved, and the family calendar knows nothing about it.
+    assert rules.shopping_list(data, WEEK) == week
+    assert list(rules.dinners_by_day(data, WEEK)) == [WEEK]
+
+
+def test_the_extra_list_follows_choices():
+    data = meatloaf()
+    data["extra"] = {"recipes": [{"id": "x", "recipe": "loaf", "servings": 8, "picks": ["Meat: Beef", "Meat: Venison"]}], "house": {}, "past": []}
+    need = {line["ingredient"]: line["need"] for line in rules.shopping_list(data, rules.EXTRA)["buy"]}
+    assert need == {"beef": 2, "venison": 2, "canned": 2, "onion": 2}

@@ -7,6 +7,8 @@ alongside any dashboard, Family Hub included, and needs no other service.
   cooked and rate it.
 - **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
   see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
+- **Extra shopping**: a separate list for recipes outside the week's plan, with its own approval. Leave a recipe's servings
+  empty to buy its whole amount.
 - **Choices**: beef, venison or half of each. A recipe can hold several versions of an ingredient, and the list buys what
   you pick for that dinner.
 - **Recipes**: search by name or ingredient, read, plan, correct amounts, and add or remove ingredients.

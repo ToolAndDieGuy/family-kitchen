@@ -19,6 +19,7 @@ from .rules import Data
 
 STORAGE_VERSION = 1
 SAVE_DELAY = 1
+PAST_RUNS = 20
 IMPORT_FORMAT = "family_kitchen"
 TEXT_FORMAT = "family_kitchen_text"
 TEXT_FIELDS = ("written", "steps", "notes")
@@ -43,7 +44,12 @@ class KitchenError(HomeAssistantError):
 
 
 def _empty(week: str) -> Data:
-    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}, "carts": {}, "sizes": {}}
+    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}, "carts": {}, "sizes": {}, "extra": _no_extra()}
+
+
+def _no_extra(past: list[Data] | None = None) -> Data:
+    """The extra list with nothing on it."""
+    return {"recipes": [], "house": {}, "past": past or []}
 
 
 def _new_id() -> str:
@@ -122,18 +128,22 @@ class Kitchen:
     def overview(self, week: str | None = None) -> Data:
         """Everything the three pages need for one week."""
         week = week or self.data["shopping_week"]
-        current = rules.shopping_list(self.data, week)
-        approval = self.data["approvals"].get(week)
         past = rules.history(self.data)
         warnings = self.warnings
         missing = {key: found for key, recipe in self.data["recipes"].items() if (found := rules.missing_lines(self.data, recipe))}
-        current["notices"] = [
-            {"title": meal["title"], "day": meal["day"], "recipe": meal["recipe"], "missing": missing.get(meal["recipe"], []), "amounts": [warning["text"] for warning in warnings.get(meal["recipe"], [])], "review": self.data["recipes"][meal["recipe"]].get("review")}
-            for meal in [*current["meals"], *(problem for problem in current["problems"] if problem.get("recipe"))]
-            if meal["recipe"] in missing or meal["recipe"] in warnings or self.data["recipes"][meal["recipe"]].get("review")
-        ]
+        extra = self.data["extra"]
         return {
+            **self._list_view(week, missing),
             "week": week,
+            "extra": {
+                **self._list_view(rules.EXTRA, missing),
+                "recipes": [
+                    {**meal, "makes": rules.servings_to_make(meal, recipe), "choices": rules.choices(recipe, meal["picks"])}
+                    for meal in rules.extra_meals(self.data)
+                    for recipe in [self.data["recipes"].get(meal["recipe"])]
+                ],
+                "past": extra["past"],
+            },
             "shopping_week": self.data["shopping_week"],
             "calendar_week": self.this_week(),
             "today": dt_util.now().date().isoformat(),
@@ -142,15 +152,8 @@ class Kitchen:
                 for meal in sorted(self.data["meals"].values(), key=rules.meal_order)
                 if meal["week"] == week
             ],
-            "list": current,
-            "cart": self._cart(week, current),
             "next_week_ideas": sum(meal["week"] == rules.next_week(self.data["shopping_week"]) and meal["slot"] in rules.EFFORTS for meal in self.data["meals"].values()),
             "calendar": self.calendar_status,
-            "approval": approval and {
-                "by": approval["by"],
-                "at": approval["at"],
-                "changes": rules.changes(approval["list"], current),
-            },
             "recipes": [
                 {
                     **{key: recipe.get(key) for key in ("id", "name", "servings", "effort", "tier", "meal_types", "protein", "total_time", "photo")},
@@ -163,6 +166,22 @@ class Kitchen:
                 for recipe in sorted(self.data["recipes"].values(), key=lambda recipe: recipe["name"].lower())
             ],
         }  # fmt: skip
+
+    def _list_view(self, week: str, missing: dict[str, list[str]]) -> Data:
+        """One shopping list, with what to check, its approval and its cart."""
+        current = rules.shopping_list(self.data, week)
+        approval = self.data["approvals"].get(week)
+        warnings = self.warnings
+        current["notices"] = [
+            {"title": meal["title"], "day": meal["day"], "recipe": meal["recipe"], "missing": missing.get(meal["recipe"], []), "amounts": [warning["text"] for warning in warnings.get(meal["recipe"], [])], "review": self.data["recipes"][meal["recipe"]].get("review")}
+            for meal in [*current["meals"], *(problem for problem in current["problems"] if problem.get("recipe"))]
+            if meal["recipe"] in missing or meal["recipe"] in warnings or self.data["recipes"][meal["recipe"]].get("review")
+        ]
+        return {
+            "list": current,
+            "cart": self._cart(week, current),
+            "approval": approval and {"by": approval["by"], "at": approval["at"], "changes": rules.changes(approval["list"], current)},
+        }
 
     def _cart(self, week: str, current: Data) -> Data | None:
         """The last cart report, and whether it still belongs to the list."""
@@ -307,6 +326,81 @@ class Kitchen:
     def withdraw(self, week: str) -> None:
         """Take an approval back."""
         self.data["approvals"].pop(week, None)
+        self.changed()
+
+    # Shopping outside the plan
+
+    def _extra(self, entry_id: str) -> Data:
+        if (entry := next((entry for entry in self.data["extra"]["recipes"] if entry["id"] == entry_id), None)) is None:
+            raise KitchenError("That recipe is no longer on the extra list.")
+        return entry
+
+    @callback
+    def extra_add(self, recipe_id: str) -> None:
+        """Shop for a recipe on its own."""
+        recipe = self._recipe(recipe_id)
+        entries = self.data["extra"]["recipes"]
+        if any(entry["recipe"] == recipe_id for entry in entries):
+            raise KitchenError(f"{recipe['name']} is already on the extra list. Change its servings there.")
+        entries.append({"id": _new_id(), "recipe": recipe_id, "servings": None, "picks": []})
+        self.changed()
+
+    @callback
+    def extra_change(self, entry_id: str, action: str, value: Any = None) -> None:
+        """Change how much to make, choose between ingredients, or take a recipe off."""
+        entry = self._extra(entry_id)
+        if action == "servings":
+            entry["servings"] = _positive(value, "Servings") if value is not None else None
+        elif action == "pick":
+            self._pick(entry, value)
+        elif action == "remove":
+            self.data["extra"]["recipes"].remove(entry)
+        self.changed()
+
+    @callback
+    def extra_house(self, ingredient_id: str, changes: Data) -> None:
+        """Say what is in the house for the extra list. The weekly ticks are separate."""
+        if ingredient_id not in self.data["ingredients"]:
+            raise KitchenError("That ingredient is no longer here.")
+        if changes.get("on_hand") is not None and not (math.isfinite(changes["on_hand"]) and changes["on_hand"] >= 0):
+            raise KitchenError("The amount on hand can't be less than nothing.")
+        self.data["extra"]["house"].setdefault(ingredient_id, {}).update(changes)
+        self.changed()
+
+    @callback
+    def extra_clear(self) -> None:
+        """Finish the extra list. What was on it is kept to look back at, or to use again."""
+        extra = self.data["extra"]
+        if not extra["recipes"]:
+            raise KitchenError("The extra list is already empty.")
+        approval = self.data["approvals"].pop(rules.EXTRA, None)
+        self.data["carts"].pop(rules.EXTRA, None)
+        bought = approval["list"]["buy"] if approval else []
+        for line in bought:
+            if item := self.data["ingredients"].get(line["ingredient"]):
+                item.pop("first_time", None)
+        run = {
+            "id": _new_id(), "at": dt_util.utcnow().isoformat(), "bought": [f"{line['name']}: {line['packages']} × {line['package']}" for line in bought],
+            "recipes": [
+                {"recipe": meal["recipe"], "title": meal["title"], "servings": rules.servings_to_make(meal, self.data["recipes"].get(meal["recipe"])), "picks": meal["picks"] or []}
+                for meal in rules.extra_meals(self.data)
+            ],
+        }  # fmt: skip
+        self.data["extra"] = _no_extra([run, *extra["past"]][:PAST_RUNS])
+        self.changed()
+
+    @callback
+    def extra_again(self, run_id: str) -> None:
+        """Put an earlier extra list's recipes back on."""
+        extra = self.data["extra"]
+        run = next((run for run in extra["past"] if run["id"] == run_id), None)
+        if run is None:
+            raise KitchenError("That list is no longer kept.")
+        here = {entry["recipe"] for entry in extra["recipes"]}
+        added = [entry for entry in run["recipes"] if entry["recipe"] in self.data["recipes"] and entry["recipe"] not in here]
+        if not added:
+            raise KitchenError("Those recipes are already on the list, or no longer in the book.")
+        extra["recipes"] += [{"id": _new_id(), "recipe": entry["recipe"], "servings": entry["servings"], "picks": list(entry["picks"])} for entry in added]
         self.changed()
 
     # Recipes
@@ -473,6 +567,8 @@ class Kitchen:
     def _remove_added(self, recipe: Data) -> None:
         """Remove a recipe an AI app added and nobody has used."""
         meals = [meal for meal in self.data["meals"].values() if meal.get("recipe") == recipe["id"]]
+        if any(entry["recipe"] == recipe["id"] for entry in self.data["extra"]["recipes"]):
+            raise KitchenError("It's on the extra shopping list. Take it off there first.")
         for meal in meals:
             if meal["slot"] not in rules.EFFORTS or meal.get("cooked"):
                 raise KitchenError(f"It's a picked dinner for {meal['day']} in the week of {meal['week']}. Take it off that day first.")
@@ -551,6 +647,7 @@ class Kitchen:
             "approvals": self.data["approvals"],
             "carts": self.data["carts"],
             "sizes": self.data["sizes"],
+            "extra": self.data["extra"],
         }
 
 
@@ -617,6 +714,13 @@ def _read_file(incoming: Data, week: str) -> Data:
             fresh["meals"][str(meal["id"])] = {key: value for key, value in meal.items() if key in MEAL_FIELDS}
         for key in ("approvals", "carts", "sizes"):
             fresh[key] = dict(incoming.get(key) or {})
+        extra = incoming.get("extra") or _no_extra()
+        fresh["extra"] = _no_extra([dict(run) for run in extra["past"]])
+        fresh["extra"]["house"] = {key: dict(said) for key, said in extra["house"].items() if key in fresh["ingredients"]}
+        for entry in extra["recipes"]:
+            if entry["recipe"] not in fresh["recipes"]:
+                raise KitchenError("The extra shopping list has a recipe that isn't in the file.")
+            fresh["extra"]["recipes"].append({"id": str(entry["id"]), "recipe": entry["recipe"], "servings": _number(entry.get("servings"), "Servings"), "picks": [str(pick) for pick in entry.get("picks") or []]})
     except (KeyError, TypeError, AttributeError) as err:
         raise KitchenError(f"The file is missing something it needs ({err}). Nothing was changed.") from err
     return fresh

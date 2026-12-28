@@ -45,6 +45,7 @@ def _list(what: Any, most: int, least: int = 0) -> Any:
 AMOUNT = vol.All(vol.Coerce(float), vol.Range(min=0, max=100000))
 MEALS = ("Dinner", "Breakfast", "Lunch", "Snack", "Drink")
 WEEK = "The Monday the week starts on, like 2026-12-21. Leave it out for the week being shopped now."
+LIST = f"{WEEK} Use 'extra' for the list outside the weekly plan."
 
 NEW_ITEM = vol.Schema(
     {
@@ -106,6 +107,11 @@ def _week(args: Data) -> str | None:
     return day.isoformat()
 
 
+def _list_name(args: Data) -> str | None:
+    """A week, or the extra list."""
+    return rules.EXTRA if args.get("week") == rules.EXTRA else _week(args)
+
+
 def _items(args: Data) -> Data:
     """Turn the tool's words for a new ingredient into the kitchen's."""
     if "new_items" in args:
@@ -160,8 +166,8 @@ SPECS = (
         "get_shopping_list",
         "Read the shopping list",
         "The list the family approved, in whole packages. Only shop when status is 'approved', and only from 'buy'. Otherwise it says what has to happen first.",
-        vol.Schema({vol.Optional("week", description=WEEK): str}),
-        lambda kitchen, args, by: kitchen.shopping_list(_week(args)),
+        vol.Schema({vol.Optional("week", description=LIST): str}),
+        lambda kitchen, args, by: kitchen.shopping_list(_list_name(args)),
     ),
     Spec(
         "add_recipe",
@@ -239,13 +245,37 @@ SPECS = (
         writes=True,
     ),
     Spec(
+        "shop_for_recipes",
+        "Shop outside the plan",
+        "Starts a separate shopping list for recipes outside the weekly plan, such as a party or a weekend cook, with the servings asked for. "
+        "It doesn't touch the week's dinners or their list. The family ticks what they have and approves it before you shop.",
+        vol.Schema(
+            {
+                vol.Required("recipes"): _list(
+                    vol.Schema(
+                        {
+                            vol.Required("recipe", description="Its exact name."): _text(200),
+                            vol.Optional("servings", description="How many to shop for. Leave out for the whole recipe."): AMOUNT,
+                            vol.Optional("choices", description="Like ['Meat: Venison'], when it isn't the usual version."): _list(_text(80), 10),
+                        }
+                    ),
+                    20,
+                    1,
+                ),
+                vol.Optional("add_to_the_list", description="True adds to what is on the extra list. Otherwise it starts over.", default=False): bool,
+            }
+        ),
+        lambda kitchen, args, by: kitchen.shop_for(args["recipes"], args["add_to_the_list"], by),
+        writes=True,
+    ),
+    Spec(
         "report_cart",
         "Report the store cart",
         "Compares the store's cart with the approved list and shows the family the result. Report the whole cart each time, exactly as the store's cart page shows it. "
         "Don't convert sizes or decide whether it's enough: Home Assistant does that and returns what to fix.",
         vol.Schema(
             {
-                vol.Optional("week", description=WEEK): str,
+                vol.Optional("week", description=LIST): str,
                 vol.Required("items"): _list(
                     vol.Schema(
                         {
@@ -262,7 +292,7 @@ SPECS = (
                 ),
             }
         ),
-        lambda kitchen, args, by: kitchen.report_cart(_week(args), args["items"], by),
+        lambda kitchen, args, by: kitchen.report_cart(_list_name(args), args["items"], by),
         writes=True,
     ),
 )

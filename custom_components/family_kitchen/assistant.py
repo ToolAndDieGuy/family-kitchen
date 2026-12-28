@@ -484,11 +484,7 @@ class Assistant:
             here = by_day.setdefault(dinner["day"], [])
             if any(other["recipe"] is recipe for other in here):
                 raise KitchenError(f"{recipe['name']} is suggested twice for {dinner['day']}.")
-            picks = [": ".join(rules.split_choice(pick) or (pick,)) for pick in dict.fromkeys(dinner.get("choices") or [])]
-            offered = [f"{group['group']}: {option['name']}" for group in rules.choices(recipe) for option in group["options"]]
-            if wrong := [pick for pick in picks if pick not in offered]:
-                raise KitchenError(f"{recipe['name']} has no choice “{wrong[0]}”." + (f" It has: {', '.join(offered)}." if offered else " It has no choices."))
-            here.append({"recipe": recipe, "picks": picks, "why": " ".join((dinner.get("why") or "").split()) or None})
+            here.append({"recipe": recipe, "picks": self._picks(recipe, dinner.get("choices")), "why": " ".join((dinner.get("why") or "").split()) or None})
         for day, here in by_day.items():
             if len(here) > OPTIONS_A_DAY:
                 raise KitchenError(f"{day} has {len(here)} suggestions. {OPTIONS_A_DAY} is the most.")
@@ -515,6 +511,40 @@ class Assistant:
         self.kitchen.changed()
         where = "They are on the Dinners page now." if week == first else f"They show on the Dinners page under “Look at next week”, and become the plan once someone starts the week of {week}."
         return {"saved": True, "week": week, "days": {day: [option["recipe"]["name"] for option in here] for day, here in by_day.items()}, "recipes_to_fix": fix, "next": f"{where} The family picks; suggestions aren't on the shopping list until then."}
+
+    @callback
+    def shop_for(self, wanted: list[Data], add: bool, by: str) -> Data:
+        """Put recipes on the extra list, for shopping outside the plan."""
+        extra = self.data["extra"]
+        if rules.EXTRA in self.data["approvals"]:
+            raise KitchenError("The extra list is approved and being shopped. Someone in the family has to clear it, or take the approval back, on the Groceries page first.")
+        entries = list(extra["recipes"]) if add else []
+        for want in wanted:
+            recipe = self._find("recipes", want["recipe"])
+            picks = self._picks(recipe, want.get("choices"))
+            servings = _positive(want["servings"], "Servings") if want.get("servings") is not None else None
+            entries = [entry for entry in entries if entry["recipe"] != recipe["id"]]
+            entries.append({"id": _new_id(), "recipe": recipe["id"], "servings": servings, "picks": picks})
+        extra["recipes"] = entries
+        self.kitchen.changed()
+        out = self.shopping_list(rules.EXTRA)
+        return {
+            "saved": True,
+            "recipes": [
+                {"recipe": meal["title"], "servings": rules.servings_to_make(meal, self.data["recipes"][meal["recipe"]]), "to_fix": self._to_fix(self.data["recipes"][meal["recipe"]])}
+                for meal in rules.extra_meals(self.data)
+            ],
+            **out,
+            "next": "Ask the family to tick what they already have and approve the list, on the Groceries page under Extra shopping. Then read it with get_shopping_list and week 'extra'.",
+        }
+
+    def _picks(self, recipe: Data, wanted: list[str] | None) -> list[str]:
+        """Choices given as 'Meat: Venison', once it's sure the recipe has them."""
+        picks = [": ".join(rules.split_choice(pick) or (pick,)) for pick in dict.fromkeys(wanted or [])]
+        offered = [f"{group['group']}: {option['name']}" for group in rules.choices(recipe) for option in group["options"]]
+        if wrong := [pick for pick in picks if pick not in offered]:
+            raise KitchenError(f"{recipe['name']} has no choice “{wrong[0]}”." + (f" It has: {', '.join(offered)}." if offered else " It has no choices."))
+        return picks
 
     # The cart
 

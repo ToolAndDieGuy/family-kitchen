@@ -7,7 +7,10 @@
 - Make a choice yourself: add an ingredient and say what it can be used instead of. **Edit amounts** sets the usual one.
 - A choice with no usual version and nothing picked blocks approval, so it can't quietly be left off the list.
 - **Bulk**, a third list beside Favorites and To try, for recipes taken in from cookbooks, photos and screenshots.
-- AI apps can add choices to recipes, suggest a version with a dinner, and put recipes in Bulk.
+- **Extra shopping** on the Groceries page: a list for recipes outside the week's plan, such as a party. It has its own ticks,
+  approval and cart check, and leaves the week's list alone. **Done, clear this list** keeps it so it can be used again.
+- AI apps can add choices to recipes, suggest a version with a dinner, and put recipes in Bulk. They can
+  work out what recipes would take to shop for, and check a cart against the extra list.
 
 ## 0.4.0
 

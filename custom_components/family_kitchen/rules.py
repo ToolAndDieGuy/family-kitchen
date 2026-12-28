@@ -24,6 +24,8 @@ LEFTOVERS = "Leftovers"
 SLOTS = (CONFIRMED, *EFFORTS, LEFTOVERS, CARRY)
 # Favorites are the family's own picks. Bulk came in from cookbooks, photos and screenshots. The rest were suggested.
 TIERS = ("Favorites", "To try", "Bulk")
+# The name of the list for shopping outside the weekly plan, where the others are named by their Monday.
+EXTRA = "extra"
 RATINGS = ("Make again", "Fine", "Skip it")
 WHOLE = "Whole recipe"
 SCALE = "Scale to us"
@@ -112,14 +114,34 @@ def is_shopped(meal: Data) -> bool:
     return meal["slot"] in (CONFIRMED, CARRY) and meal["type"] != LEFTOVERS and not meal.get("already_bought")
 
 
+def extra_meals(data: Data) -> list[Data]:
+    """The recipes being shopped for outside the plan, in the shape of dinners."""
+    return [
+        {
+            "id": entry["id"], "week": EXTRA, "day": "", "slot": CONFIRMED, "type": "Cook", "recipe": entry["recipe"],
+            "title": data["recipes"].get(entry["recipe"], {}).get("name", "A recipe that's gone"), "servings": entry.get("servings"), "picks": entry.get("picks"),
+        }
+        for entry in data["extra"]["recipes"]
+    ]  # fmt: skip
+
+
+def in_the_house(data: Data, week: str, item: Data) -> tuple[bool, float | None]:
+    """Whether something needs no buying, and how much of it there is. The extra list keeps its own answers."""
+    if week != EXTRA:
+        return bool(item.get("have_it")), item.get("on_hand")
+    said = data["extra"]["house"].get(item["id"], {})
+    return said.get("have_it", bool(item.get("staple")) and not item.get("first_time")), said.get("on_hand")
+
+
 def shopping_list(data: Data, week: str) -> Data:
-    """Work out the week's list, line by line, with everything that is wrong with it."""
+    """Work out a week's list, or the extra one, line by line, with everything that is wrong with it."""
     recipes, ingredients = data["recipes"], data["ingredients"]
     needs: dict[str, list[Data]] = {}
     problems: list[Data] = []
     counted: list[Data] = []
 
-    for meal in sorted((m for m in data["meals"].values() if m["week"] == week), key=meal_order):
+    meals = extra_meals(data) if week == EXTRA else sorted((m for m in data["meals"].values() if m["week"] == week), key=meal_order)
+    for meal in meals:
         if not is_shopped(meal):
             continue
         where = {"meal": meal["id"], "day": meal["day"], "title": meal["title"]}
@@ -155,7 +177,7 @@ def shopping_list(data: Data, week: str) -> Data:
                 problems.append({**where, "kind": "no_ingredient", "text": f"“{wording}” isn't matched to anything on the shopping side."})
             elif line.get("qty") is None:
                 # A blank amount of something always kept in the house is "to taste".
-                if not (item.get("staple") and item.get("have_it")):
+                if not (item.get("staple") and in_the_house(data, week, item)[0]):
                     problems.append({**where, "kind": "no_amount", "text": f"{item['name']} has no amount (“{wording}”)."})
             else:
                 needs.setdefault(item["id"], []).append(
@@ -170,7 +192,8 @@ def shopping_list(data: Data, week: str) -> Data:
         if not item.get("unit") or not size or size <= 0:
             problems.append({"kind": "no_size", "ingredient": item_id, "title": item["name"], "text": "The package size is missing, so packages can't be counted."})
             continue
-        packages, left = packages_for(need, item.get("on_hand"), size)
+        have_it, on_hand = in_the_house(data, week, item)
+        packages, left = packages_for(need, on_hand, size)
         lines.append(
             {
                 "ingredient": item_id,
@@ -178,8 +201,8 @@ def shopping_list(data: Data, week: str) -> Data:
                 "category": item.get("category"),
                 "unit": item["unit"],
                 "need": need,
-                "on_hand": item.get("on_hand"),
-                "have_it": bool(item.get("have_it")),
+                "on_hand": on_hand,
+                "have_it": have_it,
                 "staple": bool(item.get("staple")),
                 "package": item.get("package"),
                 "package_size": size,

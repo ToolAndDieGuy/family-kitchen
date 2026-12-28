@@ -34,6 +34,11 @@ def _week(value: Any) -> str:
     return day.isoformat()
 
 
+def _list(value: Any) -> str:
+    """A week, or the extra list."""
+    return rules.EXTRA if value == rules.EXTRA else _week(value)
+
+
 ID = vol.All(str, vol.Length(min=1, max=64))
 NUMBER = vol.Any(int, float)
 
@@ -144,16 +149,49 @@ def ws_ingredient(kitchen: Kitchen, connection: Connection, msg: Message) -> Non
     kitchen.ingredient(msg["ingredient"], dict(msg["changes"]))
 
 
-@_command({vol.Required("type"): "family_kitchen/approve", vol.Required("week"): _week, vol.Required("fingerprint"): str})
+@_command({vol.Required("type"): "family_kitchen/approve", vol.Required("week"): _list, vol.Required("fingerprint"): str})
 def ws_approve(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
     """Approve the list the person is looking at."""
     kitchen.approve(msg["week"], msg["fingerprint"], connection.user.name or "Someone")
 
 
-@_command({vol.Required("type"): "family_kitchen/withdraw", vol.Required("week"): _week})
+@_command({vol.Required("type"): "family_kitchen/withdraw", vol.Required("week"): _list})
 def ws_withdraw(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
     """Take an approval back."""
     kitchen.withdraw(msg["week"])
+
+
+PICK = {vol.Required("group"): str, vol.Required("options"): vol.All([str], vol.Length(max=10))}
+
+
+@_command({vol.Required("type"): "family_kitchen/extra_add", vol.Required("recipe"): ID})
+def ws_extra_add(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Shop for a recipe outside the plan."""
+    kitchen.extra_add(msg["recipe"])
+
+
+@_command({vol.Required("type"): "family_kitchen/extra_change", vol.Required("entry"): ID, vol.Required("action"): vol.In(("servings", "pick", "remove")), vol.Optional("value"): vol.Any(None, NUMBER, PICK)})
+def ws_extra_change(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Change one recipe on the extra list."""
+    kitchen.extra_change(msg["entry"], msg["action"], msg.get("value"))
+
+
+@_command({vol.Required("type"): "family_kitchen/extra_house", vol.Required("ingredient"): ID, vol.Required("changes"): vol.Schema({vol.Optional("have_it"): bool, vol.Optional("on_hand"): vol.Any(None, NUMBER)})})
+def ws_extra_house(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Say what is in the house, for the extra list."""
+    kitchen.extra_house(msg["ingredient"], dict(msg["changes"]))
+
+
+@_command({vol.Required("type"): "family_kitchen/extra_clear"})
+def ws_extra_clear(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Finish the extra list."""
+    kitchen.extra_clear()
+
+
+@_command({vol.Required("type"): "family_kitchen/extra_again", vol.Required("run"): ID})
+def ws_extra_again(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Use an earlier extra list again."""
+    kitchen.extra_again(msg["run"])
 
 
 @_command(
@@ -257,7 +295,7 @@ def ws_review(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
     kitchen.review(msg["recipe"], msg["action"])
 
 
-@_command({vol.Required("type"): "family_kitchen/learn_size", vol.Required("week"): _week, vol.Required("ingredient"): ID})
+@_command({vol.Required("type"): "family_kitchen/learn_size", vol.Required("week"): _list, vol.Required("ingredient"): ID})
 def ws_learn_size(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
     """Keep the package size that was in the cart."""
     kitchen.learn_size(msg["week"], msg["ingredient"])
@@ -288,6 +326,11 @@ def async_register(hass: HomeAssistant) -> None:
         ws_approve,
         ws_withdraw,
         ws_edit_recipe,
+        ws_extra_add,
+        ws_extra_change,
+        ws_extra_house,
+        ws_extra_clear,
+        ws_extra_again,
         ws_edit_line,
         ws_set_photo,
         ws_ingredients,
