@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Choices: an ingredient can have more than one version, such as beef or venison, or canned or homemade beans. Pick one
+  for a dinner, or half and half, and the shopping list follows. With nothing picked, the usual one is bought.
+- Make a choice yourself: add an ingredient and say what it can be used instead of. **Edit amounts** sets the usual one.
+- A choice with no usual version and nothing picked blocks approval, so it can't quietly be left off the list.
+- **Bulk**, a third list beside Favorites and To try, for recipes taken in from cookbooks, photos and screenshots.
+- AI apps can add choices to recipes, suggest a version with a dinner, and put recipes in Bulk.
+
 ## 0.4.0
 
 - AI apps can read the week's dinners, recipes, ingredients and the approved list.

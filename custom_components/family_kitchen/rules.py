@@ -22,6 +22,8 @@ CONFIRMED = "Confirmed"
 CARRY = "Carry over"
 LEFTOVERS = "Leftovers"
 SLOTS = (CONFIRMED, *EFFORTS, LEFTOVERS, CARRY)
+# Favorites are the family's own picks. Bulk came in from cookbooks, photos and screenshots. The rest were suggested.
+TIERS = ("Favorites", "To try", "Bulk")
 RATINGS = ("Make again", "Fine", "Skip it")
 WHOLE = "Whole recipe"
 SCALE = "Scale to us"
@@ -55,6 +57,56 @@ def servings_to_make(meal: Data, recipe: Data | None) -> float | None:
     return max(float(recipe["servings"]), OUR_SERVINGS)
 
 
+def split_choice(choice: str | None) -> tuple[str, str] | None:
+    """“Meat: Venison” is the group Meat and the option Venison."""
+    group, colon, option = (choice or "").partition(":")
+    return (group.strip(), option.strip()) if colon and group.strip() and option.strip() else None
+
+
+def choices(recipe: Data | None, picks: list[str] | None = None) -> list[Data]:
+    """The either/or ingredients of a recipe, and how much of each version to buy.
+
+    Every version has its own lines, with the full amount. Nothing picked buys the
+    usual one. Picking two shares the amount between them. A share of None everywhere
+    in a group means nobody has said what to buy.
+    """
+    groups: dict[str, dict[str, bool]] = {}
+    for line in (recipe or {}).get("lines", []):
+        if found := split_choice(line.get("choice")):
+            options = groups.setdefault(found[0], {})
+            options[found[1]] = options.get(found[1], False) or bool(line.get("usual"))
+    out = []
+    for group, options in groups.items():
+        chosen = [option for option in options if f"{group}: {option}" in (picks or [])]
+        usual = next((option for option, is_usual in options.items() if is_usual), None)
+        buying = chosen or ([usual] if usual else [])
+        out.append(
+            {
+                "group": group,
+                "picked": bool(chosen),
+                "options": [
+                    {"name": option, "usual": option == usual, "share": (1 / len(buying) if option in buying else 0) if buying else None}
+                    for option in options
+                ],
+            }
+        )
+    return out
+
+
+def tidy_choices(recipe: Data) -> None:
+    """Keep the either/or lines sensible: at least two versions, and only one usual one."""
+    for group in choices(recipe):
+        only = len(group["options"]) == 1
+        usual = next((option["name"] for option in group["options"] if option["usual"]), None)
+        for line in recipe["lines"]:
+            if (found := split_choice(line.get("choice"))) and found[0] == group["group"]:
+                if only:
+                    line.pop("choice", None)
+                    line.pop("usual", None)
+                else:
+                    line["choice"], line["usual"] = ": ".join(found), found[1] == usual
+
+
 def is_shopped(meal: Data) -> bool:
     """Whether this dinner's ingredients belong on the week's list."""
     return meal["slot"] in (CONFIRMED, CARRY) and meal["type"] != LEFTOVERS and not meal.get("already_bought")
@@ -85,7 +137,18 @@ def shopping_list(data: Data, week: str) -> Data:
         make = servings_to_make(meal, recipe) or 0
         batches = make / recipe["servings"]
         counted.append({**where, "servings": make, "batches": round(batches, 4)})
+        shares: dict[str, float] = {}
+        for group in choices(recipe, meal.get("picks")):
+            for option in group["options"]:
+                shares[f"{group['group']}: {option['name']}"] = option["share"] or 0
+            if group["options"][0]["share"] is None:
+                names = " or ".join(option["name"] for option in group["options"])
+                problems.append({**where, "kind": "no_choice", "text": f"Choose what to buy for {group['group'].lower()}: {names}."})
         for line in recipe["lines"]:
+            choice = split_choice(line.get("choice"))
+            share = shares[": ".join(choice)] if choice else 1
+            if not share:
+                continue
             item = ingredients.get(line.get("ingredient") or "")
             wording = line.get("as_written") or "An ingredient"
             if item is None:
@@ -96,7 +159,7 @@ def shopping_list(data: Data, week: str) -> Data:
                     problems.append({**where, "kind": "no_amount", "text": f"{item['name']} has no amount (“{wording}”)."})
             else:
                 needs.setdefault(item["id"], []).append(
-                    {"title": meal["title"], "day": meal["day"], "qty": line["qty"] * batches, "as_written": line.get("as_written")}
+                    {"title": meal["title"], "day": meal["day"], "qty": line["qty"] * batches * share, "as_written": line.get("as_written"), "share": share}
                 )
 
     lines = []

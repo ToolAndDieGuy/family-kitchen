@@ -61,7 +61,9 @@ INGREDIENT = vol.Schema(
     {
         vol.Required("wording", description="The recipe's own words, amount included, like '2 cups shredded cheddar'. Start with '# ' for a heading such as '# For the sauce'."): _text(300),
         vol.Optional("item", description="The exact name from find_ingredients or new_items. Leave out only for what is never bought, such as water."): _text(100),
-        vol.Optional("qty", description="The amount for the whole recipe, in the item's unit. Leave it out when the wording already has the same kind of unit (tsp, tbsp and cups; or oz and lb): Home Assistant converts it."): AMOUNT,
+        vol.Optional("qty", description="The amount for the whole recipe, in the item's unit. For a choice, the full amount of this version. Leave it out when the wording already has the same kind of unit (tsp, tbsp and cups; or oz and lb): Home Assistant converts it."): AMOUNT,
+        vol.Optional("choice", description="Only for either/or ingredients, like 'Meat: Beef' and 'Meat: Venison'. Give each version its own entry, with the same words before the colon. The family picks one, or splits it, for each dinner."): _text(80),
+        vol.Optional("usual", description="True on the one version to buy when nobody picks: what the recipe itself calls for."): bool,
     }
 )
 DETAILS: dict[Any, Any] = {
@@ -118,7 +120,7 @@ SPECS = (
     Spec(
         "get_plan",
         "See the week's dinners",
-        "One week's dinners by day: what the family picked, the options they still have, nights without a dinner, what will be left over from "
+        "One week's dinners by day: what the family picked, the options they still have, either/or choices and what is being bought for them, nights without a dinner, what will be left over from "
         "packages they'll open, what they ate in the last five weeks, and whether the shopping list is approved.",
         vol.Schema({vol.Optional("week", description=WEEK): str}),
         lambda kitchen, args, by: kitchen.plan(_week(args)),
@@ -132,7 +134,7 @@ SPECS = (
             {
                 vol.Optional("search", description="Words from the name, protein or ingredients."): _text(100),
                 vol.Optional("meal_type"): vol.In(MEALS),
-                vol.Optional("tier", description="Favorites are chosen by the family. The rest are 'To try'."): vol.In(("Favorites", "To try")),
+                vol.Optional("tier", description="Favorites are chosen by the family. Bulk came from cookbook pages, photos and screenshots. To try were found or suggested."): vol.In(rules.TIERS),
                 vol.Optional("effort"): vol.In(rules.EFFORTS),
                 vol.Optional("with_ingredients", default=False): bool,
             }
@@ -164,11 +166,12 @@ SPECS = (
     Spec(
         "add_recipe",
         "Add a recipe",
-        "Adds a recipe to 'To try'. Copy every ingredient, one entry each, and match it to an item from find_ingredients, or describe it once in "
+        "Adds a recipe to 'To try' or 'Bulk'. Copy every ingredient, one entry each, and match it to an item from find_ingredients, or describe it once in "
         "new_items. Nothing is saved if anything is wrong. Afterwards, compare the returned shopping lines with the original and settle what is in to_fix.",
         vol.Schema(
             {
                 vol.Required("name"): _text(200),
+                vol.Optional("tier", description="Bulk for a recipe the family handed over from a cookbook page, photo or screenshot. To try for one you found. Only the family makes Favorites.", default="To try"): vol.In(("To try", "Bulk")),
                 vol.Required("ingredients"): _list(INGREDIENT, 80, 1),
                 vol.Optional("new_items", description="Ingredients the shopping side doesn't know yet."): _list(NEW_ITEM, 40),
                 **DETAILS,
@@ -195,6 +198,8 @@ SPECS = (
                             vol.Optional("new_item", description="Another item to use instead."): _text(100),
                             vol.Optional("qty", description="In the item's unit, for the whole recipe."): AMOUNT,
                             vol.Optional("wording"): _text(300),
+                            vol.Optional("choice", description="Makes this line one version of an either/or, like 'Meat: Beef'. Add the other versions with add_ingredients."): _text(80),
+                            vol.Optional("usual"): bool,
                         }
                     ),
                     80,
@@ -222,6 +227,7 @@ SPECS = (
                             vol.Required("day"): vol.In(rules.DAYS),
                             vol.Required("recipe", description="Its exact name."): _text(200),
                             vol.Optional("why", description="One short reason, like 'Uses up the spinach'."): _text(200),
+                            vol.Optional("choices", description="Which versions you suggest, like ['Meat: Venison'], when it isn't the usual one. Two from the same choice means half of each. The family can change it."): _list(_text(80), 10),
                         }
                     ),
                     21,

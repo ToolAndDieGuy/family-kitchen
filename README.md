@@ -7,6 +7,8 @@ alongside any dashboard, Family Hub included, and needs no other service.
   cooked and rate it.
 - **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
   see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
+- **Choices**: beef, venison or half of each. A recipe can hold several versions of an ingredient, and the list buys what
+  you pick for that dinner.
 - **Recipes**: search by name or ingredient, read, plan, correct amounts, and add or remove ingredients.
 - **Photos**: add one from a phone or computer with **Add a photo** on a recipe. Home Assistant stores them.
 - **Family calendar** (optional): picked dinners appear on Family Hub's calendar.
@@ -34,7 +36,7 @@ An app such as Claude connects at `/api/mcp/family_kitchen`. At first it can onl
 ingredients and the approved list. Turn on **Let AI apps make changes** under **Settings → Devices & services → Family
 Kitchen → Configure** and it can also:
 
-- **Add a recipe**, always to "To try". Home Assistant turns the recipe's wording into shopping amounts where it can,
+- **Add a recipe**, to "To try" or "Bulk", never to Favorites. Home Assistant turns the recipe's wording into shopping amounts where it can,
   and says what doesn't add up.
 - **Correct a recipe.** You see what changed and can undo it.
 - **Suggest dinners**, up to three options a day. Dinners you picked are left alone.

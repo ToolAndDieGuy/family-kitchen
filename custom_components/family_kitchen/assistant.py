@@ -110,6 +110,8 @@ class Assistant:
         out = {"dinner": self._title(meal), "effort": meal["slot"] if meal["slot"] in rules.EFFORTS else (recipe or {}).get("effort")}
         if meal["slot"] in (rules.CONFIRMED, rules.CARRY):
             out |= {"cooked": bool(meal.get("cooked")), "rating": meal.get("rating"), "moving_to_next_week": meal["slot"] == rules.CARRY, "already_bought": bool(meal.get("already_bought"))}
+        if found := self._choices_of(recipe, meal.get("picks")):
+            out["choices"] = found
         if meal.get("why"):
             out["why"] = meal["why"]
         return out
@@ -140,11 +142,12 @@ class Assistant:
         lines = []
         for index, line in enumerate(recipe["lines"], 1):
             item = self.data["ingredients"].get(line.get("ingredient") or "", {})
-            lines.append({"line": index, "item": item.get("name"), "qty": line.get("qty"), "unit": item.get("unit"), "wording": line.get("as_written")})
+            lines.append({"line": index, "item": item.get("name"), "qty": line.get("qty"), "unit": item.get("unit"), "wording": line.get("as_written"), **({"choice": line["choice"], "usual": bool(line.get("usual"))} if line.get("choice") else {})})
         return {
             **{key: recipe.get(key) for key in ("id", *DETAILS, "tier", "batch", "nutrition")},
             "ingredients_as_written": recipe.get("written") or [],
             "shopping_lines": lines,
+            "choices": [{key: value for key, value in choice.items() if key != "buying"} for choice in self._choices_of(recipe)],
             "has_photo": bool(recipe.get("photo")),
             "to_fix": self._to_fix(recipe),
             "history": rules.history(self.data).get(recipe["id"]),
@@ -238,7 +241,10 @@ class Assistant:
         wording = " ".join(entry["wording"].split())
         if not wording:
             raise KitchenError("Every ingredient needs the recipe's own wording.")
+        choice = self._choice(entry)
         if not entry.get("item"):
+            if choice:
+                raise KitchenError(f"“{wording}” is one of a choice, so it needs an item.")
             return None
         wanted = entry["item"].strip().lower()
         item = next((row for row in fresh.values() if row["name"].lower() == wanted), None) or self._find("ingredients", entry["item"])
@@ -249,7 +255,42 @@ class Assistant:
                 raise KitchenError(f"“{wording}” can't be turned into {item['unit']} for {item['name']}. Give qty in {item['unit']}.")
         else:
             qty = _positive(qty, f"The amount of {item['name']}")
-        return {"ingredient": item["id"], "qty": qty, "as_written": wording, "checked": False}
+        return {"ingredient": item["id"], "qty": qty, "as_written": wording, "checked": False, **choice}
+
+    @staticmethod
+    def _choice(entry: Data) -> Data:
+        """The either/or part of an ingredient, as it's stored on a line."""
+        if not entry.get("choice"):
+            if entry.get("usual"):
+                raise KitchenError("usual only goes with a choice.")
+            return {}
+        if (found := rules.split_choice(entry["choice"])) is None:
+            raise KitchenError(f"“{entry['choice']}” has to look like 'Meat: Venison': what the choice is about, then this version.")
+        return {"choice": ": ".join(found), "usual": bool(entry.get("usual"))}
+
+    @staticmethod
+    def _check_choices(lines: list[Data]) -> None:
+        """Every choice needs two versions and one usual one, or the list could buy both or neither."""
+        for group in rules.choices({"lines": lines}):
+            names = [option["name"] for option in group["options"]]
+            if len(names) < 2:
+                raise KitchenError(f"{group['group']} has only one version ({names[0]}). Give every version its own ingredient, or leave out choice.")
+            usual = {line["choice"] for line in lines if line.get("usual") and line.get("choice", "").startswith(f"{group['group']}: ")}
+            if len(usual) != 1:
+                raise KitchenError(f"Set usual on exactly one version of {group['group']}: {', '.join(names)}. That one is bought when nobody picks.")
+
+    @staticmethod
+    def _choices_of(recipe: Data | None, picks: list[str] | None = None) -> list[Data]:
+        """A recipe's choices in words."""
+        return [
+            {
+                "choice": group["group"],
+                "versions": [option["name"] for option in group["options"]],
+                "usual": next((option["name"] for option in group["options"] if option["usual"]), None),
+                "buying": [option["name"] for option in group["options"] if option["share"]],
+            }
+            for group in rules.choices(recipe, picks)
+        ]
 
     def _check_name(self, name: str, own: str | None = None) -> str:
         name = " ".join(name.split())
@@ -280,20 +321,24 @@ class Assistant:
         fresh = self._new_items(given.get("new_items") or [])
         entries = given["ingredients"]
         lines = [line for entry in entries if not entry["wording"].startswith("# ") and (line := self._line(entry, fresh))]
+        self._check_choices(lines)
+        # Cooks read one version. The others are offered when the dinner is planned.
+        spare = {" ".join(entry["wording"].split()) for entry in entries if entry.get("choice") and not entry.get("usual")} - {line["as_written"] for line in lines if line.get("usual") or not line.get("choice")}
+        written = list(dict.fromkeys(text for entry in entries if (text := " ".join(entry["wording"].split())) not in spare or entry["wording"].startswith("# ")))
         used = {line["ingredient"] for line in lines}
         if unused := [item["name"] for key, item in fresh.items() if key not in used]:
             raise KitchenError(f"No ingredient uses these new_items: {', '.join(unused)}.")
         key = _new_id()
         recipe: Data = {
-            "id": key, "servings": None, "batch": None, "effort": None, "tier": TO_TRY, "meal_types": ["Dinner"], "protein": None, "total_time": None,
+            "id": key, "servings": None, "batch": None, "effort": None, "tier": given.get("tier") or TO_TRY, "meal_types": ["Dinner"], "protein": None, "total_time": None,
             "source": None, "source_link": None, "pairs_with": None, "nutrition": {}, "notion_url": None, "about": None, "steps": [], "notes": [], "photo": None,
-            **self._details(given), "name": name, "lines": lines, "written": [" ".join(entry["wording"].split()) for entry in entries],
+            **self._details(given), "name": name, "lines": lines, "written": written,
             "review": {"by": by, "at": dt_util.utcnow().isoformat(), "new": True, "what": [], "before": {}, "items": list(fresh)},
         }  # fmt: skip
         self.data["ingredients"].update(fresh)
         self.data["recipes"][key] = recipe
         self.kitchen.changed(recipes=True)
-        return self._saved(recipe, "Added to “To try”.")
+        return self._saved(recipe, f"Added to “{recipe['tier']}”.")
 
     def _saved(self, recipe: Data, text: str) -> Data:
         fix = self._to_fix(recipe)
@@ -382,32 +427,42 @@ class Assistant:
                 qty = quantity.from_wording(wording, item["unit"])
                 if qty is None:
                     raise KitchenError(f"“{wording}” can't be turned into {item['unit']} for {item['name']}. Give qty in {item['unit']}.")
+            elif "choice" in change or "usual" in change:
+                qty = line.get("qty")
             else:
-                raise KitchenError(f"Say what to change on line {change['line']}: qty, wording or new_item.")
+                raise KitchenError(f"Say what to change on line {change['line']}: qty, wording, new_item, choice or usual.")
             old = names[line["ingredient"]]
+            had = {key: line[key] for key in ("choice", "usual") if key in line}
+            choice = self._choice({**had, **{key: change[key] for key in ("choice", "usual") if key in change}})
+            if choice != had:
+                what.append(f"{old['name']}: {choice['choice'] + (', the usual one' if choice['usual'] else '')}" if choice else f"{old['name']}: no longer a choice")
             if (item["id"], qty, wording) == (line["ingredient"], line.get("qty"), line.get("as_written") or ""):
+                lines[index] = {**{key: value for key, value in line.items() if key not in ("choice", "usual")}, **choice}
                 continue
             was, now = f"{self._show(line.get('qty'))} {old['unit']}", f"{self._show(qty)} {item['unit']}"
             what.append(f"{old['name']}: {was} → {now}" if item is old and was != now else f"{old['name']}: “{line.get('as_written')}” → “{wording}”" if item is old else f"{old['name']}, {was} → {item['name']}, {now}")
             if line.get("as_written") in written and wording:
                 written[written.index(line["as_written"])] = wording
-            lines[index] = {"ingredient": item["id"], "qty": qty, "as_written": wording or None, "checked": False}
+            lines[index] = {"ingredient": item["id"], "qty": qty, "as_written": wording or None, "checked": False, **choice}
         gone = sorted({at(change) for change in given.get("remove_lines") or []}, reverse=True)
         for index in gone:
             line = lines.pop(index)
             what.append(f"{names.get(line.get('ingredient') or '', {}).get('name') or line.get('as_written')} taken off")
             if line.get("as_written") in written:
                 written.remove(line["as_written"])
+        if gone:
+            rules.tidy_choices(after)
         for entry in given.get("add_ingredients") or []:
             wording = " ".join(entry["wording"].split())
             if line := self._line(entry, fresh):
                 lines.append(line)
                 item = names[line["ingredient"]]
-                what.append(f"{item['name']} added: {self._show(line['qty'])} {item['unit']}")
+                what.append(f"{item['name']} added: {self._show(line['qty'])} {item['unit']}" + (f" ({line['choice']})" if line.get("choice") else ""))
             elif wording not in written:
                 what.append(f"“{wording}” added to the ingredient list, not to shopping")
-            if wording not in written:
+            if wording not in written and (not line or not line.get("choice") or line["usual"]):
                 written.append(wording)
+        self._check_choices(lines)
         after["written"] = written
 
     # Dinners
@@ -429,7 +484,11 @@ class Assistant:
             here = by_day.setdefault(dinner["day"], [])
             if any(other["recipe"] is recipe for other in here):
                 raise KitchenError(f"{recipe['name']} is suggested twice for {dinner['day']}.")
-            here.append({"recipe": recipe, "why": " ".join((dinner.get("why") or "").split()) or None})
+            picks = [": ".join(rules.split_choice(pick) or (pick,)) for pick in dict.fromkeys(dinner.get("choices") or [])]
+            offered = [f"{group['group']}: {option['name']}" for group in rules.choices(recipe) for option in group["options"]]
+            if wrong := [pick for pick in picks if pick not in offered]:
+                raise KitchenError(f"{recipe['name']} has no choice “{wrong[0]}”." + (f" It has: {', '.join(offered)}." if offered else " It has no choices."))
+            here.append({"recipe": recipe, "picks": picks, "why": " ".join((dinner.get("why") or "").split()) or None})
         for day, here in by_day.items():
             if len(here) > OPTIONS_A_DAY:
                 raise KitchenError(f"{day} has {len(here)} suggestions. {OPTIONS_A_DAY} is the most.")
@@ -449,6 +508,7 @@ class Assistant:
                 self.data["meals"][key] = {
                     "id": key, "week": week, "day": day, "slot": slot, "option": slot, "type": "Cook", "title": recipe["name"], "recipe": recipe["id"],
                     "servings": None, "already_bought": False, "carried": False, "cooked": False, "rating": None, "why": option["why"], "by": by,
+                    **({"picks": option["picks"]} if option["picks"] else {}),
                 }  # fmt: skip
                 if found := self._to_fix(recipe):
                     fix[recipe["name"]] = found

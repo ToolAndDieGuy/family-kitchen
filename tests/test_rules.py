@@ -294,3 +294,91 @@ def test_a_new_staple_is_bought_before_it_is_assumed(approved, in_the_house):
     rules.start_week(data, rules.next_week(WEEK), lambda: "x")
     assert data["ingredients"]["zaatar"]["have_it"] is in_the_house
     assert data["ingredients"]["oil"]["have_it"] is True
+
+
+# Either/or ingredients
+
+
+def meatloaf(*picks, **more):
+    lines = [
+        {"ingredient": "beef", "qty": 2, "as_written": "2 lb ground beef", "choice": "Meat: Beef", "usual": True},
+        {"ingredient": "venison", "qty": 2, "as_written": "2 lb ground venison", "choice": "Meat: Venison", "usual": False},
+        {"ingredient": "sausage", "qty": 1, "as_written": "1 lb sausage", "choice": "Meat: Italian sausage", "usual": False},
+        {"ingredient": "beans", "qty": 16, "as_written": "16 oz dried beans", "choice": "Beans: Homemade", "usual": False},
+        {"ingredient": "cumin", "qty": 1, "as_written": "1 tsp cumin", "choice": "Beans: Homemade", "usual": False},
+        {"ingredient": "canned", "qty": 1, "as_written": "1 can beans", "choice": "Beans: Canned", "usual": True},
+        {"ingredient": "onion", "qty": 1, "as_written": "1 onion"},
+    ]
+    loaf = {**recipe("loaf", 4), "lines": lines, **more}
+    items = [item(name, "lb") for name in ("beef", "venison", "sausage")] + [item(name) for name in ("beans", "cumin", "canned", "onion")]
+    return kitchen(items, [loaf], [{**meal("m", "loaf"), "picks": list(picks)}])
+
+
+def bought(data):
+    result = rules.shopping_list(data, WEEK)
+    return {line["ingredient"]: line["need"] for line in result["buy"] + result["have"]}, result["problems"]
+
+
+@pytest.mark.parametrize(
+    ("picks", "expected"),
+    [
+        ((), {"beef": 2, "canned": 1, "onion": 1}),
+        (("Meat: Venison",), {"venison": 2, "canned": 1, "onion": 1}),
+        (("Meat: Beef", "Meat: Venison"), {"beef": 1, "venison": 1, "canned": 1, "onion": 1}),
+        (("Beans: Homemade",), {"beef": 2, "beans": 16, "cumin": 1, "onion": 1}),
+        (("Beans: Homemade", "Beans: Canned"), {"beef": 2, "beans": 8, "cumin": 0.5, "canned": 0.5, "onion": 1}),
+        (("Greens: Kale", "Meat: Lamb"), {"beef": 2, "canned": 1, "onion": 1}),  # not offered here
+    ],
+)
+def test_choices_decide_what_is_bought(picks, expected):
+    assert bought(meatloaf(*picks)) == (expected, [])
+
+
+def notion(lines, picks):
+    """Notion's own formula, line by line, to compare with."""
+    out = {}
+    offered = {line["choice"] for line in lines if line.get("choice")}
+    for line in lines:
+        share = 1
+        if choice := line.get("choice"):
+            hits = [other for other in offered if other.split(":")[0] == choice.split(":")[0] and other in picks]
+            share = (1 if line["usual"] else 0) if not hits else 1 / len(hits) if choice in hits else 0
+        if share:
+            out[line["ingredient"]] = round(line["qty"] * share, 2)
+    return out
+
+
+def test_choices_match_notion_for_every_combination():
+    every = ("Meat: Beef", "Meat: Venison", "Meat: Italian sausage", "Beans: Homemade", "Beans: Canned")
+    for bits in range(2 ** len(every)):
+        picks = [pick for index, pick in enumerate(every) if bits >> index & 1]
+        data = meatloaf(*picks)
+        assert bought(data)[0] == notion(data["recipes"]["loaf"]["lines"], picks), picks
+
+
+def test_a_choice_nobody_made_blocks_the_list():
+    data = meatloaf()
+    for line in data["recipes"]["loaf"]["lines"]:
+        line["usual"] = False
+    problems = bought(data)[1]
+    assert [problem["kind"] for problem in problems] == ["no_choice", "no_choice"]
+    assert "Beef or Venison or Italian sausage" in problems[0]["text"]
+    data["meals"]["m"]["picks"] = ["Meat: Venison", "Beans: Canned"]
+    assert bought(data) == ({"venison": 2, "canned": 1, "onion": 1}, [])
+
+
+def test_a_different_pick_changes_an_approved_list():
+    data = meatloaf()
+    approved = rules.shopping_list(data, WEEK)
+    data["meals"]["m"]["picks"] = ["Meat: Venison"]
+    assert rules.changes(approved, rules.shopping_list(data, WEEK)) == ["Beef is no longer needed", "Venison was added (1)"]
+
+
+def test_tidy_choices():
+    data = meatloaf()
+    loaf = data["recipes"]["loaf"]
+    loaf["lines"][1]["usual"] = True  # two usual ones would buy both
+    del loaf["lines"][5]  # and one version left isn't a choice
+    rules.tidy_choices(loaf)
+    assert [line.get("usual") for line in loaf["lines"]] == [True, False, False, None, None, None]
+    assert bought(data)[0] == {"beef": 2, "beans": 16, "cumin": 1, "onion": 1}

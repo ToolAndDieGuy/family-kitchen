@@ -34,7 +34,7 @@ INGREDIENT_FIELDS = {
 }  # fmt: skip
 MEAL_FIELDS = {
     "id", "week", "day", "slot", "type", "title", "recipe", "servings", "already_bought", "carried", "cooked",
-    "rating", "why", "added", "option", "moved_to", "by",
+    "rating", "why", "added", "option", "moved_to", "by", "picks",
 }  # fmt: skip
 
 
@@ -138,7 +138,7 @@ class Kitchen:
             "calendar_week": self.this_week(),
             "today": dt_util.now().date().isoformat(),
             "meals": [
-                {**meal, "effort": self.data["recipes"].get(meal.get("recipe") or "", {}).get("effort"), "photo": self.data["recipes"].get(meal.get("recipe") or "", {}).get("photo"), "makes": rules.servings_to_make(meal, self.data["recipes"].get(meal.get("recipe") or ""))}
+                {**meal, "effort": self.data["recipes"].get(meal.get("recipe") or "", {}).get("effort"), "photo": self.data["recipes"].get(meal.get("recipe") or "", {}).get("photo"), "makes": rules.servings_to_make(meal, self.data["recipes"].get(meal.get("recipe") or "")), "choices": rules.choices(self.data["recipes"].get(meal.get("recipe") or ""), meal.get("picks"))}
                 for meal in sorted(self.data["meals"].values(), key=rules.meal_order)
                 if meal["week"] == week
             ],
@@ -180,7 +180,7 @@ class Kitchen:
             lines.append({**line, "name": item.get("name"), "unit": item.get("unit"), "staple": item.get("staple")})
         everything = list(self.data["ingredients"].values())
         missing = [{"text": text, **quantity.suggest(text, everything)} for text in rules.missing_lines(self.data, recipe)]
-        return {**recipe, "lines": lines, "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id)}
+        return {**recipe, "lines": lines, "choices": rules.choices(recipe), "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id)}
 
     def _recipe(self, recipe_id: str) -> Data:
         if (recipe := self.data["recipes"].get(recipe_id)) is None:
@@ -223,7 +223,21 @@ class Kitchen:
             if value not in rules.DAYS:
                 raise KitchenError("That isn't a day of the week.")
             meal["day"] = value
+        elif action == "pick":
+            self._pick(meal, value)
         self.changed()
+
+    def _pick(self, meal: Data, value: Any) -> None:
+        """Choose between a recipe's either/or ingredients for one dinner. No options means the usual one."""
+        if not isinstance(value, dict):
+            raise KitchenError("Say what to choose between.")
+        if meal.get("already_bought"):
+            raise KitchenError("That dinner is already bought.")
+        found = next((group for group in rules.choices(self.data["recipes"].get(meal.get("recipe") or "")) if group["group"] == value["group"]), None)
+        if found is None or not {*value["options"]} <= {option["name"] for option in found["options"]}:
+            raise KitchenError("The recipe no longer has that choice. Try again.")
+        others = [pick for pick in meal.get("picks") or [] if (rules.split_choice(pick) or ("",))[0] != found["group"]]
+        meal["picks"] = [*others, *(f"{found['group']}: {option}" for option in dict.fromkeys(value["options"]))]
 
     @callback
     def add_meal(self, week: str, day: str, recipe_id: str | None) -> str:
@@ -348,18 +362,60 @@ class Kitchen:
         }  # fmt: skip
 
     @callback
-    def add_line(self, recipe_id: str, wording: str, qty: float, ingredient: str | None, new: Data | None) -> None:
-        """Put an ingredient on a recipe's shopping side, adding it to the store side first if it's new."""
+    def add_line(self, recipe_id: str, wording: str, qty: float, ingredient: str | None, new: Data | None, instead_of: Data | None = None) -> None:
+        """Put an ingredient on a recipe's shopping side, adding it to the store side first if it's new.
+
+        With instead_of it becomes another version of that line, to choose between when planning.
+        """
         recipe = self._recipe(recipe_id)
         qty = _positive(qty, "The amount")
+        other = None
+        if instead_of is not None:
+            lines, index = self._line(recipe_id, instead_of["line"], instead_of["ingredient"])
+            other = lines[index]
+            if other.get("ingredient") not in self.data["ingredients"] or other["ingredient"] == ingredient:
+                raise KitchenError("Choose a different ingredient to use instead.")
         if new is not None:
             item = self.new_ingredient(new)
             ingredient = item["id"]
             self.data["ingredients"][ingredient] = item
         elif ingredient not in self.data["ingredients"]:
             raise KitchenError("Choose an ingredient from the list, or add it as a new one.")
-        recipe["lines"].append({"ingredient": ingredient, "qty": qty, "as_written": wording.strip() or None, "checked": False})
+        line: Data = {"ingredient": ingredient, "qty": qty, "as_written": wording.strip() or None, "checked": False}
+        if other is not None:
+            self._make_choice(recipe, other, line)
+        recipe["lines"].append(line)
         self._by_hand(recipe, "lines")
+        self.changed(recipes=True)
+
+    def _make_choice(self, recipe: Data, line: Data, other: Data) -> None:
+        """Turn two lines into versions of the same thing. The one that was there stays the usual one."""
+        items = self.data["ingredients"]
+        if (found := rules.split_choice(line.get("choice"))) is None:
+            item = items[line["ingredient"]]
+            group = "Meat" if item.get("category") == "Meat" else item["name"].split(",")[0]
+            taken = {entry["group"] for entry in rules.choices(recipe)}
+            group = item["name"] if group in taken else group
+            found = (group.replace(":", ""), _option_name(item))
+            line.update(choice=": ".join(found), usual=True)
+        names = {option["name"] for entry in rules.choices(recipe) if entry["group"] == found[0] for option in entry["options"]}
+        name = _option_name(items[other["ingredient"]])
+        if name in names:
+            name = items[other["ingredient"]]["name"].replace(":", "")
+        if name in names:
+            raise KitchenError(f"{name} is already one of the choices.")
+        other.update(choice=f"{found[0]}: {name}", usual=False)
+
+    @callback
+    def make_usual(self, recipe_id: str, index: int, ingredient: str | None) -> None:
+        """Buy this version when nobody picks one."""
+        lines, index = self._line(recipe_id, index, ingredient)
+        if (found := rules.split_choice(lines[index].get("choice"))) is None:
+            raise KitchenError("There is nothing to choose between there.")
+        for line in lines:
+            if (other := rules.split_choice(line.get("choice"))) and other[0] == found[0]:
+                line["usual"] = other == found
+        self._by_hand(self._recipe(recipe_id), "lines")
         self.changed(recipes=True)
 
     @callback
@@ -367,6 +423,7 @@ class Kitchen:
         """Take an ingredient off a recipe's shopping side."""
         lines, index = self._line(recipe_id, index, ingredient)
         del lines[index]
+        rules.tidy_choices(self._recipe(recipe_id))
         self._by_hand(self._recipe(recipe_id), "lines")
         self.changed(recipes=True)
 
@@ -503,6 +560,14 @@ def _positive(value: Any, what: str) -> float:
     return value
 
 
+def _option_name(item: Data) -> str:
+    """What to call an ingredient when it's one of several: “Venison, ground” is just Venison."""
+    name = item["name"].replace(":", "")
+    if item.get("category") == "Meat" and "sausage" not in name.lower():
+        return next((meat for meat in ("Venison", "Beef", "Turkey", "Lamb", "Pork", "Chicken") if meat.lower() in name.lower()), name)
+    return name
+
+
 def _number(value: Any, what: str) -> float | None:
     if value is None:
         return None
@@ -539,8 +604,10 @@ def _read_file(incoming: Data, week: str) -> Data:
                         "qty": _number(line.get("qty"), f"{recipe['name']}: {line.get('as_written')}"),
                         "as_written": line.get("as_written"),
                         "checked": bool(line.get("checked")),
+                        **({"choice": ": ".join(found), "usual": bool(line.get("usual"))} if (found := rules.split_choice(line.get("choice"))) else {}),
                     }
                 )
+            rules.tidy_choices(clean)
             fresh["recipes"][str(recipe["id"])] = clean
         for meal in incoming.get("meals", []):
             if meal["day"] not in rules.DAYS or meal["slot"] not in rules.SLOTS:

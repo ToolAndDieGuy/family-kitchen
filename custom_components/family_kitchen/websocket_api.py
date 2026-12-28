@@ -95,8 +95,8 @@ def ws_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     {
         vol.Required("type"): "family_kitchen/meal",
         vol.Required("meal"): ID,
-        vol.Required("action"): vol.In(("confirm", "put_back", "carry_over", "servings", "cooked", "rate", "move")),
-        vol.Optional("value"): vol.Any(None, bool, NUMBER, str),
+        vol.Required("action"): vol.In(("confirm", "put_back", "carry_over", "servings", "cooked", "rate", "move", "pick")),
+        vol.Optional("value"): vol.Any(None, bool, NUMBER, str, {vol.Required("group"): str, vol.Required("options"): vol.All([str], vol.Length(max=10))}),
     }
 )
 def ws_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
@@ -164,7 +164,7 @@ def ws_withdraw(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
             {
                 vol.Optional("servings"): NUMBER,
                 vol.Optional("batch"): vol.Any(None, vol.In((rules.WHOLE, rules.SCALE))),
-                vol.Optional("tier"): vol.In(("Favorites", "To try")),
+                vol.Optional("tier"): vol.In(rules.TIERS),
             }
         ),
     }
@@ -218,11 +218,18 @@ def ws_ingredients(kitchen: Kitchen, connection: Connection, msg: Message) -> An
                 vol.Optional("staple", default=False): bool,
             }
         ),
+        vol.Optional("instead_of"): vol.Schema({vol.Required("line"): int, vol.Required("ingredient"): vol.Any(None, ID)}),
     }
 )
 def ws_add_line(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
     """Put an ingredient on a recipe's shopping side."""
-    kitchen.add_line(msg["recipe"], msg["wording"], msg["qty"], msg.get("ingredient"), msg.get("new"))
+    kitchen.add_line(msg["recipe"], msg["wording"], msg["qty"], msg.get("ingredient"), msg.get("new"), msg.get("instead_of"))
+
+
+@_command({vol.Required("type"): "family_kitchen/make_usual", vol.Required("recipe"): ID, vol.Required("line"): int, vol.Required("ingredient"): vol.Any(None, ID)})
+def ws_make_usual(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Choose which version is bought when nobody picks one."""
+    kitchen.make_usual(msg["recipe"], msg["line"], msg["ingredient"])
 
 
 @_command(
@@ -285,6 +292,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_set_photo,
         ws_ingredients,
         ws_add_line,
+        ws_make_usual,
         ws_remove_line,
         ws_ignore_missing,
         ws_review,
