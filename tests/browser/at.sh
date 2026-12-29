@@ -1,0 +1,1 @@
+P=$(echo $PATH | tr ':' '\n' | grep -v claude/ha/bin | paste -sd:); PATH=$P NO_PROXY='*' timeout 330 python3 app_test.py 2>&1 | grep -v "proxy\|googl\|Allowed dom\|If a host\|Use the Read\|\^\^\|File \"/usr\|_impl\|^    \.\.\.\|^    )" | tail -${1:-70} | cut -c1-420

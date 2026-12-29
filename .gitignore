@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+tests/browser/ph/
+tests/browser/ph2/
+tests/browser/*.png
+tests/browser/tokens.json
+tests/browser/photos.json
+*.kitchen.json
