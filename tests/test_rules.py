@@ -449,3 +449,112 @@ def test_a_question_about_an_amount_is_shown_until_it_is_settled():
     assert rules.amount_warnings(data)["r"][0]["text"] == "The recipe now says 8 oz."
     data["recipes"]["r"]["lines"][0]["checked"] = True
     assert not rules.amount_warnings(data)
+
+
+# Dragging dinners
+
+
+def week_of(*meals, recipes=()):
+    return {"meals": {m["id"]: m for m in meals}, "recipes": {r["id"]: r for r in recipes}}
+
+
+def test_an_idea_dropped_on_another_day_becomes_its_dinner():
+    data = week_of(meal("soup", "soup", "Low", "Mon"), meal("tacos", "tacos", "Confirmed", "Thu"), recipes=[recipe("tacos", 4)])
+    moved = rules.place(data, "soup", "Thu")
+    assert (data["meals"]["soup"]["day"], data["meals"]["soup"]["slot"]) == ("Thu", "Confirmed")
+    assert (data["meals"]["tacos"]["day"], data["meals"]["tacos"]["slot"]) == ("Thu", "Low")
+    assert [m["id"] for m in moved] == ["tacos"]
+
+
+def test_picked_dinners_trade_places():
+    data = week_of(meal("soup", "soup", day="Mon"), meal("tacos", "tacos", day="Thu"), meal("pie", "pie", "High", "Thu"))
+    moved = rules.place(data, "soup", "Thu")
+    assert {k: (m["day"], m["slot"]) for k, m in data["meals"].items()} == {"soup": ("Thu", "Confirmed"), "tacos": ("Mon", "Confirmed"), "pie": ("Thu", "High")}
+    assert [m["id"] for m in moved] == ["tacos"]
+
+
+def test_a_picked_dinner_moves_to_an_open_night_and_stays_when_dropped_at_home():
+    data = week_of(meal("soup", "soup", day="Mon", already_bought=True))
+    assert rules.place(data, "soup", "Mon") == []
+    assert rules.place(data, "soup", "Sun") == []
+    assert data["meals"]["soup"]["day"] == "Sun" and data["meals"]["soup"]["already_bought"]
+
+
+def test_dropping_an_idea_replaces_leftovers_but_not_a_dish_added_on_purpose():
+    data = week_of(meal("soup", "soup", "Low", "Mon"), meal("left", None, day="Tue", type="Leftovers"), meal("side", "side", day="Tue", added=True))
+    moved = rules.place(data, "soup", "Tue")
+    assert "left" not in data["meals"] and data["meals"]["side"]["slot"] == "Confirmed"
+    assert [m["id"] for m in moved] == ["left"]
+
+
+def test_other_weeks_are_left_alone():
+    data = week_of(meal("soup", "soup", day="Mon"), meal("old", "old", day="Thu", week="2026-12-14"))
+    assert rules.place(data, "soup", "Thu") == [] and data["meals"]["old"]["day"] == "Thu"
+
+
+# One block for one cheese
+
+
+def dairy(key, name, **extra):
+    return {**item(key, "oz", 5.0), "name": name, "category": "Dairy & eggs", **extra}
+
+
+def dairy_week(*lines, block=True, **changes):
+    items = [dairy("g", "Parmesan, grated"), dairy("s", "Parmesan, shredded", package_size=6.0), dairy("f", "Fresh mozzarella"), dairy("m", "Mozzarella, shredded")]
+    if block:
+        items.append(dairy("b", "Parmesan, block", package_size=8.0, package="8 oz block"))
+    data = {
+        "ingredients": {i["id"]: {**i, **changes.get(i["id"], {})} for i in items}, "recipes": {}, "meals": {}, "extra": {"recipes": [], "house": {}}, "approvals": {},
+    }  # fmt: skip
+    for at, (key, qty) in enumerate(lines):
+        data["recipes"][f"r{at}"] = recipe(f"r{at}", 4, (key, qty, None))
+        data["meals"][f"m{at}"] = meal(f"m{at}", f"r{at}", day=rules.DAYS[at], servings=4)
+    return data
+
+
+def to_buy(data):
+    return {line["name"]: (line["need"], line["packages"]) for line in rules.shopping_list(data, WEEK)["buy"]}
+
+
+def test_two_forms_of_a_cheese_become_one_block():
+    data = dairy_week(("g", 3), ("s", 4))
+    assert to_buy(data) == {"Parmesan, block": (7, 1)}
+    line = rules.shopping_list(data, WEEK)["buy"][0]
+    assert rules.said_forms(line) == "3 oz grated and 4 oz shredded" and rules.said_forms(line, amounts=False) == "grated or shredded"
+    assert [use["title"] for use in line["uses"]] == ["m0", "m1"]
+
+
+def test_one_form_is_bought_the_way_the_recipe_wants_it():
+    assert to_buy(dairy_week(("g", 3), ("g", 3))) == {"Parmesan, grated": (6, 2)}
+
+
+def test_fresh_mozzarella_is_not_a_form_of_mozzarella():
+    assert to_buy(dairy_week(("f", 5), ("m", 5))) == {"Fresh mozzarella": (5, 1), "Mozzarella, shredded": (5, 1)}
+
+
+def test_a_form_in_the_house_needs_no_block():
+    assert to_buy(dairy_week(("g", 3), ("s", 6), g={"have_it": True})) == {"Parmesan, shredded": (6, 1)}
+    assert to_buy(dairy_week(("g", 3), ("s", 6), g={"on_hand": 3})) == {"Parmesan, shredded": (6, 1)}
+
+
+def test_a_little_on_hand_counts_toward_the_block():
+    line = rules.shopping_list(dairy_week(("g", 3), ("s", 6), g={"on_hand": 1}), WEEK)["buy"][0]
+    assert (line["name"], line["need"], line["on_hand"], line["own_on_hand"], line["packages"]) == ("Parmesan, block", 9, 1, None, 1)
+
+
+def test_a_block_in_the_house_covers_every_form():
+    assert to_buy(dairy_week(("g", 3), ("s", 6), b={"have_it": True})) == {}
+
+
+def test_slices_are_weighed_from_their_package():
+    data = dairy_week(("g", 3), ("s", 6), s={"name": "Parmesan, sliced", "unit": "count", "package": "8 oz pack (about 12 slices)", "package_size": 12})
+    assert to_buy(data) == {"Parmesan, block": (7, 1)}
+
+
+def test_a_cheese_in_several_forms_gets_a_block_once():
+    assert rules.missing_blocks(dairy_week(block=False)) == ["Parmesan"]
+    assert rules.missing_blocks(dairy_week()) == []
+
+
+def test_without_a_block_nothing_is_lost():
+    assert to_buy(dairy_week(("g", 3), ("s", 6), block=False)) == {"Parmesan, grated": (3, 1), "Parmesan, shredded": (6, 1)}

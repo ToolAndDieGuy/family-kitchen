@@ -123,6 +123,19 @@ def ws_add_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     return kitchen.add_meal(msg["week"], msg["day"], msg.get("recipe"))
 
 
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/place",
+        vol.Required("week"): _week,
+        vol.Required("day"): vol.In(rules.DAYS),
+        vol.Optional("meal"): vol.Any(None, ID),
+    }
+)
+def ws_place(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Put a dinner on a day, or a leftovers night when there is no dinner."""
+    return Editor(kitchen).place(msg.get("meal"), msg["week"], msg["day"])
+
+
 @_command({vol.Required("type"): "family_kitchen/start_week", vol.Required("week"): _week})
 def ws_start_week(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     """Move on to a week."""
@@ -461,6 +474,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_recipe,
         ws_meal,
         ws_add_meal,
+        ws_place,
         ws_start_week,
         ws_ingredient,
         ws_approve,

@@ -10,6 +10,7 @@ from datetime import date, timedelta
 import hashlib
 import json
 import math
+import re
 from typing import Any
 
 from .quantity import check_wording, names as names_item, overlap, plain, unlisted, volume_ratios
@@ -17,6 +18,7 @@ from .quantity import check_wording, names as names_item, overlap, plain, unlist
 type Data = dict[str, Any]
 
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+LONG_DAYS = {"Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday", "Thu": "Thursday", "Fri": "Friday", "Sat": "Saturday", "Sun": "Sunday"}
 EFFORTS = ("Low", "Medium", "High")
 CONFIRMED = "Confirmed"
 CARRY = "Carry over"
@@ -134,6 +136,74 @@ def in_the_house(data: Data, week: str, item: Data) -> tuple[bool, float | None]
     return said.get("have_it", bool(item.get("staple")) and not item.get("first_time")), said.get("on_hand")
 
 
+# "Parmesan, grated" and "Parmesan, shredded" are one cheese in two forms. "Fresh mozzarella" or
+# "Cream cheese, light" are another thing altogether, so only these words count.
+_FORM = re.compile(r"^(?P<what>[^,]+), (?:freshly |finely |thinly |coarsely )?(?P<form>grated|shredded|shaved|sliced|crumbled|cubed|block|wedge)$", re.IGNORECASE)
+_WHOLE = ("block", "wedge")
+OUNCES = {"oz": 1.0, "lb": 16.0}
+
+
+def form_of(item: Data) -> tuple[str, str] | None:
+    """The cheese and its form, such as ("parmesan", "grated"), for one that a block could stand in for."""
+    if item.get("category") != "Dairy & eggs" or not (found := _FORM.match(item.get("name") or "")) or _ounces(item) is None:
+        return None
+    return found["what"].strip().lower(), found["form"].lower()
+
+
+def _ounces(item: Data) -> float | None:
+    """What one unit of it weighs. Slices are worked out from their package: 8 oz pack (about 12 slices)."""
+    if item.get("unit") in OUNCES:
+        return OUNCES[item["unit"]]
+    if item.get("unit") == "count" and item.get("package_size") and (found := re.search(r"([\d.]+)\s*oz\b", item.get("package") or "")):
+        return float(found[1]) / item["package_size"]
+    return None
+
+
+def missing_blocks(data: Data) -> list[str]:
+    """Cheeses known in several forms, but not yet as a block."""
+    forms: dict[str, set[str]] = {}
+    names: dict[str, str] = {}
+    for item in data["ingredients"].values():
+        if found := form_of(item):
+            forms.setdefault(found[0], set()).add(found[1])
+            names.setdefault(found[0], item["name"].split(",")[0].strip())
+    return [names[what] for what, known in forms.items() if len(known) > 1 and not known & {*_WHOLE}]
+
+
+def _buy_blocks(data: Data, week: str, needs: dict[str, list[Data]]) -> dict[str, list[Data]]:
+    """Where the dinners need one cheese in several forms, turn them into one block. Says which forms went into it.
+
+    A form that's in the house already, or covered by what's on hand, is left alone.
+    """
+    ingredients = data["ingredients"]
+    blocks = {found[0]: item for item in ingredients.values() if (found := form_of(item)) and found[1] in _WHOLE}
+    groups: dict[str, list[str]] = {}
+    for item_id, uses in needs.items():
+        if not (found := form_of(ingredients[item_id])) or found[0] not in blocks:
+            continue
+        have_it, on_hand = in_the_house(data, week, ingredients[item_id])
+        if found[1] not in _WHOLE and (have_it or (on_hand or 0) >= sum(use["qty"] for use in uses) - 1e-9):
+            continue
+        groups.setdefault(found[0], []).append(item_id)
+    made: dict[str, list[Data]] = {}
+    for what, members in groups.items():
+        if len(members) < 2:
+            continue
+        block = blocks[what]
+        made[block["id"]] = []
+        uses = []
+        for item_id in members:
+            item, own = ingredients[item_id], needs.pop(item_id)
+            by = (_ounces(item) or 0) / (_ounces(block) or 1)
+            uses += [{**use, "qty": use["qty"] * by} for use in own]
+            made[block["id"]].append({
+                "ingredient": item_id, "form": (form_of(item) or ("", ""))[1], "need": round(sum(use["qty"] for use in own) * by, 2),
+                "on_hand": 0 if item is block else (in_the_house(data, week, item)[1] or 0) * by,
+            })  # fmt: skip
+        needs[block["id"]] = uses
+    return made
+
+
 def shopping_list(data: Data, week: str) -> Data:
     """Work out a week's list, or the extra one, line by line, with everything that is wrong with it."""
     recipes, ingredients = data["recipes"], data["ingredients"]
@@ -185,18 +255,24 @@ def shopping_list(data: Data, week: str) -> Data:
                     {"title": meal["title"], "day": meal["day"], "qty": line["qty"] * batches * share, "as_written": line.get("as_written"), "share": share}
                 )
 
+    blocks = _buy_blocks(data, week, needs)
     lines = []
     for item_id, uses in needs.items():
         item = ingredients[item_id]
+        forms = blocks.get(item_id, [])
         need = round(sum(use["qty"] for use in uses), 2)
         size = item.get("package_size")
         if not item.get("unit") or not size or size <= 0:
             problems.append({"kind": "no_size", "ingredient": item_id, "title": item["name"], "text": "The package size is missing, so packages can't be counted."})
             continue
         have_it, on_hand = in_the_house(data, week, item)
+        own, more = on_hand, sum(form["on_hand"] for form in forms)
+        if more:
+            on_hand = round((on_hand or 0) + more, 2)
         packages, left = packages_for(need, on_hand, size)
         lines.append(
             {
+                **({"forms": [{"form": form["form"], "need": form["need"]} for form in forms], "own_on_hand": own} if forms else {}),
                 "ingredient": item_id,
                 "name": item["name"],
                 "category": item.get("category"),
@@ -225,6 +301,12 @@ def shopping_list(data: Data, week: str) -> Data:
     }
     result["fingerprint"] = fingerprint(result)
     return result
+
+
+def said_forms(line: Data, amounts: bool = True) -> str:
+    """What a block is for, such as "3 oz grated and 6 oz shredded"."""
+    said = [f"{form['need']:g} {line['unit']} {form['form']}" if amounts else form["form"] for form in line["forms"] if form["form"] not in _WHOLE]
+    return (" and " if amounts else " or ").join([", ".join(said[:-1]), said[-1]] if len(said) > 1 else said)
 
 
 def packages_for(need: float, on_hand: float | None, size: float) -> tuple[int, float]:
@@ -394,6 +476,26 @@ def confirm(data: Data, meal_id: str) -> None:
         if other["week"] == meal["week"] and other["day"] == meal["day"] and other["slot"] == CONFIRMED and not other.get("added") and other is not meal:
             put_back(data, other)
     meal["slot"] = CONFIRMED
+
+
+def place(data: Data, meal_id: str, day: str) -> list[Data]:
+    """Put a dinner on a day, and say which dinners had to make room.
+
+    An idea becomes that day's dinner, and what was picked there goes back to
+    the ideas. A dinner that was picked already trades places with the other day.
+    """
+    meal = data["meals"][meal_id]
+    there = [other for other in data["meals"].values() if other["week"] == meal["week"] and other["day"] == day and other is not meal and other["slot"] in (CONFIRMED, CARRY) and not other.get("moved_to")]
+    if meal["slot"] in (CONFIRMED, CARRY):
+        if meal["day"] == day:
+            return []
+        for other in there:
+            other["day"] = meal["day"]
+        meal["day"] = day
+        return there
+    meal["day"] = day
+    confirm(data, meal_id)
+    return [other for other in there if other["slot"] not in (CONFIRMED, CARRY) or other["id"] not in data["meals"]]
 
 
 def put_back(data: Data, meal: Data) -> None:

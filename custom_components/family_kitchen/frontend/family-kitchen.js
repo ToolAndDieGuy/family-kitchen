@@ -54,7 +54,7 @@ button:disabled { opacity: .45; cursor: default; }
 .note li { padding: 4px 0; }
 .note .btn { margin-top: 10px; }
 .linkish { color: var(--pick); text-decoration: underline; text-underline-offset: 3px; min-height: 44px; padding: 6px 0; }
-.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 20; background: var(--primary-text-color); color: var(--primary-background-color); padding: 14px 20px; border-radius: 10px; max-width: min(560px, 90vw); }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 20; background: var(--primary-text-color); color: var(--primary-background-color); padding: 14px 20px; border-radius: 10px; width: max-content; max-width: min(560px, 94vw); }
 
 /* Dinners */
 .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line); }
@@ -71,6 +71,20 @@ button:disabled { opacity: .45; cursor: default; }
 .empty { border: 2px dashed var(--line); border-radius: 12px; padding: 14px; min-height: 104px; color: var(--soft); display: flex; align-items: center; margin-bottom: 8px; }
 .option { display: block; width: 100%; padding: 11px 2px; border-bottom: 1px solid var(--line); min-height: 48px; overflow-wrap: anywhere; }
 .option span { display: block; color: var(--soft); font-size: 14px; }
+
+/* Click a dinner to read it, hold and drag it to a day */
+[data-drag] { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+[data-drag] img { pointer-events: none; }
+@media (hover: hover) { .option:hover { background: var(--secondary-background-color); } }
+[data-drag].lifted { opacity: .35; }
+.dragging, .dragging * { cursor: grabbing !important; }
+.spot { border-radius: 14px; }
+.dragging .spot { outline: 2px dashed var(--line); outline-offset: 3px; }
+.dragging .spot.over { outline: 3px solid var(--pick); }
+.day.over { background: hsl(from var(--pick) h s l / .14); }
+#ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; width: max-content; max-width: min(270px, 70vw); padding: 12px 16px; border-radius: 12px; background: var(--pick); color: var(--on-pick, #fff); box-shadow: 0 12px 34px rgba(0,0,0,.45); font-size: 18px; line-height: 1.25; font-weight: 500; }
+#ghost span { display: block; margin-top: 4px; font-size: 15px; font-weight: 400; }
+#strip { display: none; }
 
 .opts summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; color: var(--soft); cursor: pointer; }
 .opts summary::after { content: ""; width: 9px; height: 9px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 6px 4px; }
@@ -154,12 +168,26 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .days .btn { padding: 8px 4px; }
 .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.toast { display: flex; align-items: center; gap: 18px; } .toast button { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; min-height: 36px; white-space: nowrap; }
+dialog.big { width: min(1240px, 96vw); }
+.big .sheet { padding-bottom: 0; } .big .two { margin-bottom: 24px; }
+.big .sheet header { position: sticky; top: 0; z-index: 2; background: var(--card-background-color, #fff); margin: calc(-1 * clamp(18px, 3vw, 32px)) calc(-1 * clamp(18px, 3vw, 32px)) 6px; padding: clamp(14px, 2vw, 22px) clamp(18px, 3vw, 32px) 10px; }
+.big .two li { font-size: 18px; }
+.foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px 16px; background: var(--card-background-color, #fff); border-top: 1px solid var(--line); margin: 0 calc(-1 * clamp(18px, 3vw, 32px)); padding: 12px clamp(18px, 3vw, 32px); }
+.foot .days { flex: 1; } .foot .btn { min-height: 46px; }
+.tonight { border: 1px solid var(--line); border-radius: 12px; padding: 4px 18px 18px; margin: 16px 0 6px; } .tonight h2 { font-size: 18px; margin: 14px 0 4px; } .tonight .acts { margin-top: 8px; }
 @media (max-width: 1100px) {
   .week { grid-template-columns: 1fr; border-top: 0; }
   .day { border-right: 0; border-top: 1px solid var(--line); padding: 14px 10px; }
   .picked, .empty { min-height: 0; }
+  /* With the days under each other, a strip of them comes up to drop on. */
+  #strip.show { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; padding: 10px 8px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--card-background-color); border-top: 1px solid var(--line); box-shadow: 0 -8px 30px rgba(0,0,0,.35); }
+  #strip div { min-height: 76px; border: 2px dashed var(--line); border-radius: 10px; display: grid; place-content: center; text-align: center; font-weight: 500; }
+  #strip div span { display: block; font-size: 13px; font-weight: 400; color: var(--soft); }
+  #strip div.full { border-style: solid; }
+  #strip div.over { background: var(--pick); border-color: var(--pick); color: var(--on-pick, #fff); } #strip div.over span { color: inherit; }
 }
-@media (max-width: 700px) { .photo { float: none; display: block; width: 100%; margin: 0 0 14px; aspect-ratio: 3 / 2; } .two { grid-template-columns: 1fr; } .days { grid-template-columns: repeat(4, 1fr); } .top .btn { flex: 1 1 auto; } .top h1 { flex-basis: 100%; } }
+@media (max-width: 700px) { .photo { float: none; display: block; width: 100%; margin: 0 0 14px; aspect-ratio: 3 / 2; } .two { grid-template-columns: 1fr; } .days { grid-template-columns: repeat(4, 1fr); } .foot { flex-wrap: wrap; } .foot > span { flex: 1 0 100%; } .foot .days { grid-template-columns: repeat(7, 1fr); gap: 4px; } .foot .days .btn { padding: 6px 0; font-size: 15px; } .top .btn { flex: 1 1 auto; } .top h1 { flex-basis: 100%; } }
 `;
 
 /* One live connection per page of the app, shared by the cards and kept per week.
@@ -256,7 +284,7 @@ class KitchenCard extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
-    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; });
+    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; this.dialog.className = ""; });
   }
   setConfig(config) { this.config = config || {}; }
   getCardSize() { return 12; }
@@ -307,14 +335,21 @@ class KitchenCard extends HTMLElement {
     try { return { ok: true, result: await this._hass.connection.sendMessagePromise({ type: "family_kitchen/" + type, ...data }) }; }
     catch (err) { this.toast(err?.message || "That didn't work. Try again."); return { ok: false }; }
   }
-  toast(text) {
+  toast(text, act) {
     const t = this.toaster;
     t.innerHTML = `<div class="toast">${esc(text)}</div>`;
+    if (act) {
+      const b = document.createElement("button");
+      b.textContent = act.label;
+      b.addEventListener("click", (e) => { e.stopPropagation(); t.innerHTML = ""; act.run(); });
+      t.firstElementChild.append(b);
+    }
     // A dialog sits above everything else on the page, so the message has to go inside it.
     if (this.dialog.open) this.dialog.append(t); else this.shadowRoot.append(t);
     clearTimeout(this._t);
-    this._t = setTimeout(() => { t.innerHTML = ""; this.shadowRoot.append(t); }, 5000);
+    this._t = setTimeout(() => { t.innerHTML = ""; this.shadowRoot.append(t); }, act ? 9000 : 5000);
   }
+  async _undo(undo) { const { ok } = await this.call("undo", { undo }); if (ok) this.toast("Changed back."); }
   _click(e) {
     if (e.target === this.dialog) { this.dialog.close(); return; }
     const el = e.target.closest("[data-do]");
@@ -501,7 +536,8 @@ class KitchenCard extends HTMLElement {
   set_line({ id, line, ingredient }, value) { if (value) this.call("edit_line", { recipe: id, line: Number(line), ingredient: ingredient || null, qty: Number(value) }); }
   do_lineok({ id, line, ingredient }) { this.call("edit_line", { recipe: id, line: Number(line), ingredient: ingredient || null, checked: true }); }
 
-  async _recipe(id) {
+  /* `plan` is for a recipe that was opened from the week: what goes above it, and under it. */
+  async _recipe(id, plan) {
     const { ok, result: r } = await this.call("recipe", { recipe: id });
     if (!ok) return null;
     const facts = [r.effort && `${r.effort} effort`, !/^not listed/i.test(r.total_time || "") && r.total_time, r.servings ? `Serves ${num(r.servings)}` : null].filter(Boolean).join(", ");
@@ -518,10 +554,11 @@ class KitchenCard extends HTMLElement {
       ${r.servings ? "" : `<div class="note warn" style="margin:16px 0 0"><h2>How many does this serve?</h2><p>Its ingredients can't go on the shopping list until this is filled in.</p><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings" data-set="servings_of" data-id="${id}"><button class="btn">Save</button></div></div>`}
       ${r.missing.length ? `<div class="note warn" style="margin:16px 0 0"><h2>${count(r.missing.length, "ingredient")} won't be bought</h2><p>The recipe lists ${r.missing.length === 1 ? "it" : "them"}, but the shopping list doesn't know about ${r.missing.length === 1 ? "it" : "them"} yet.</p><ul>${r.missing.map((m) => `<li class="step"><span style="flex:1 1 220px">${esc(m.text)}</span><button class="btn small" data-do="addline" data-id="${id}" data-text="${esc(m.text)}" data-name="${esc(m.name)}" data-ingredient="${m.ingredient || ""}" data-unit="${esc(m.unit)}" data-qty="${m.qty ?? ""}">Add it</button><button class="btn small" data-do="ignore" data-id="${id}" data-text="${esc(m.text)}">Not needed</button></li>`).join("")}</ul></div>` : ""}
       ${this.form && !this.edit ? this._form() : ""}
-      ${r.choices.length ? `<div class="note" style="margin:16px 0 0"><h2>You can choose</h2><ul>${r.choices.map((c) => `<li>${esc(c.group)}: ${esc(c.options.map((o) => o.name + (o.usual ? " (usual)" : "")).join(", "))}</li>`).join("")}</ul><p class="sub">Plan it, then tap the dinner to pick.</p></div>` : ""}
-      <h2>Cook it in the week of ${shortDate(this.view.week)}</h2>
+      ${plan ? plan.above : ""}
+      ${r.choices.length && !plan?.above ? `<div class="note" style="margin:16px 0 0"><h2>You can choose</h2><ul>${r.choices.map((c) => `<li>${esc(c.group)}: ${esc(c.options.map((o) => o.name + (o.usual ? " (usual)" : "")).join(", "))}</li>`).join("")}</ul><p class="sub">${plan ? "Put it on a day, then open it there to choose." : "Plan it, then tap the dinner to pick."}</p></div>` : ""}
+      ${plan ? "" : `<h2>Cook it in the week of ${shortDate(this.view.week)}</h2>
       <div class="days">${DAYS.map((d) => `<button class="btn" data-do="plan" data-id="${id}" data-day="${d}" aria-label="${LONG[d]}">${d}</button>`).join("")}</div>
-      <button class="linkish" data-do="extraadd" data-id="${id}">Or shop for it outside the week's plan</button>
+      <button class="linkish" data-do="extraadd" data-id="${id}">Or shop for it outside the week's plan</button>`}
       <div class="two"><section><h2>${this.edit ? "Shopping amounts" : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map(part).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul>${this.edit ? (this.form ? this._form() : `<button class="btn" style="margin-top:14px" data-do="addline" data-id="${id}">Add an ingredient</button>`) : ""}</section>
       <section><h2>Steps</h2>${r.steps.length ? `<ol>${r.steps.map(part).join("")}</ol>` : `<p class="sub">The steps haven't been copied over yet.${notion ? ` <a class="linkish" href="${esc(notion)}" target="_blank" rel="noopener noreferrer">Read them in Notion</a>` : ""}</p>`}
       ${r.notes.length ? `<h2>Notes</h2><ul>${r.notes.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
@@ -531,12 +568,15 @@ class KitchenCard extends HTMLElement {
       ${this.edit ? `<h2>How much to make</h2><div class="acts"><button class="btn ${r.batch === "Scale to us" ? "" : "on"}" data-do="batch" data-id="${id}" data-value="Whole recipe">The whole recipe</button><button class="btn ${r.batch === "Scale to us" ? "on" : ""}" data-do="batch" data-id="${id}" data-value="Scale to us">Just enough for us (2.5)</button></div>
       <div class="step"><label for="sv">Recipe serves</label><input class="field" id="sv" type="number" inputmode="decimal" min="0" step="any" value="${r.servings ?? ""}" data-set="servings_of" data-id="${id}"></div>
       <h2>List</h2><div class="acts">${TIERS.map((t) => `<button class="btn ${r.tier === t ? "on" : ""}" data-do="tier" data-id="${id}" data-value="${t}">${t}</button>`).join("")}</div>` : ""}
-      <div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button>${this._hass.panels?.family_kitchen ? `<button class="btn" data-do="wholerecipe" data-id="${id}">Edit everything</button>` : ""}${r.photo && !this.edit ? "" : `<button class="btn" data-do="pickphoto">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${id}">`}${r.photo && this.edit ? `<button class="btn" data-do="nophoto" data-id="${id}">Remove the photo</button>` : ""}</div></div>`;
+      ${plan ? this._hass.panels?.family_kitchen ? `<p style="margin:0 0 20px"><button class="linkish" data-do="wholerecipe" data-id="${id}">Edit this recipe</button></p>` : "" : `<div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button>${this._hass.panels?.family_kitchen ? `<button class="btn" data-do="wholerecipe" data-id="${id}">Edit everything</button>` : ""}${r.photo && !this.edit ? "" : `<button class="btn" data-do="pickphoto">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${id}">`}${r.photo && this.edit ? `<button class="btn" data-do="nophoto" data-id="${id}">Remove the photo</button>` : ""}</div>`}${plan ? plan.under : ""}</div>`;
   }
 }
 
 class DinnersCard extends KitchenCard {
+  constructor() { super(); this._dragging(); }
   draw() {
+    // Redrawing would take away what's under the finger. It waits for the drop.
+    if (this.held) { this._stale = true; return; }
     const v = this.view;
     const live = v.meals.filter((m) => !(m.slot === "Leftovers"));
     const picked = live.filter((m) => m.slot === "Confirmed" || m.slot === "Carry over");
@@ -545,7 +585,7 @@ class DinnersCard extends KitchenCard {
     const nights = new Set(picked.map((m) => m.day)).size;
     const opened = new Set([...this.page.querySelectorAll("details[open]")].map((d) => d.dataset.day));
     this.page.innerHTML = `<div class="top"><h1>Dinners, ${shortDate(v.week)} to ${shortDate(addDays(v.week, 6))}</h1>
-      <span class="sub">${nights === 7 ? "Every night is planned" : `${count(7 - nights, "night")} still open`}</span>
+      <span class="sub">${nights === 7 ? "Every night is planned" : `${count(7 - nights, "night")} still open`}. Click a dinner to read it, hold and drag it to a day.</span>
       ${isCurrent && v.next_week_ideas ? `<button class="btn" data-do="week" data-week="${next}">Look at next week (${count(v.next_week_ideas, "idea")})</button>` : ""}
       ${isCurrent ? "" : `<button class="btn" data-do="week" data-week="">Back to the current plan</button>`}
       ${isCurrent && v.calendar_week >= next ? `<button class="btn go" data-do="newweek" data-week="${v.calendar_week}">Start the week of ${shortDate(v.calendar_week)}</button>` : isCurrent && v.shopping_week <= v.calendar_week ? `<button class="btn" data-do="newweek" data-week="${next}">Start next week</button>` : ""}</div>
@@ -558,20 +598,18 @@ class DinnersCard extends KitchenCard {
     const v = this.view;
     const picked = meals.filter((m) => m.slot === "Confirmed" || m.slot === "Carry over");
     const options = meals.filter((m) => EFFORTS.includes(m.slot));
-    const list = options.map((m) => `<li><button class="option" data-do="confirm" data-id="${m.id}">${esc(m.title)}<span>${esc(m.slot)} effort${this._buying(m, true) ? `, ${this._buying(m, true).toLowerCase()}` : ""}</span></button></li>`).join("")
-      + (picked.some((m) => m.type === "Leftovers") ? "" : `<li><button class="option" data-do="leftovers" data-day="${day}">Leftovers<span>Nothing to buy</span></button></li>`);
-    return `<section class="day ${date === v.today ? "today" : ""}"><h2>${LONG[day]}<span>${date === v.today ? "Today" : shortDate(date)}</span></h2>
-      ${picked.map((m) => this._pick(m, date < v.today)).join("") || `<div class="empty">${options.length ? "Pick one below" : "Nothing planned. Open Recipes to add a dinner."}</div>`}
-      ${picked.length ? (list ? `<details class="opts" data-day="${day}" ${open ? "open" : ""}><summary>Swap it</summary><ul>${list}</ul></details>` : "") : `<ul>${list}</ul>`}</section>`;
+    const list = options.map((m) => `<li><button class="option" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${esc(m.title)}<span>${esc(m.slot)} effort${this._buying(m, true) ? `, ${this._buying(m, true).toLowerCase()}` : ""}</span></button></li>`).join("")
+      + (picked.some((m) => m.type === "Leftovers") ? "" : `<li><button class="option" data-do="leftovers" data-drag="leftovers" data-day="${day}">Leftovers<span>Nothing to buy</span></button></li>`);
+    return `<section class="day ${date === v.today ? "today" : ""}" data-drop="${day}"><h2>${LONG[day]}<span>${date === v.today ? "Today" : shortDate(date)}</span></h2>
+      <div class="spot">${picked.map((m) => this._pick(m, date < v.today)).join("") || `<div class="empty">${v.meals.some((m) => EFFORTS.includes(m.slot)) ? "Drag a dinner here" : "Nothing planned. Open Recipes to add a dinner."}</div>`}</div>
+      ${picked.length ? (list ? `<details class="opts" data-day="${day}" ${open ? "open" : ""}><summary>Other ideas</summary><ul>${list}</ul></details>` : "") : `<ul>${list}</ul>`}</section>`;
   }
   _pick(m, past) {
     const line = m.type === "Leftovers" ? "Nothing to buy" : m.cooked ? (m.rating ? `Cooked: ${m.rating.toLowerCase()}` : "Cooked") : past && m.slot === "Confirmed" ? "Did you cook it?" : m.slot === "Carry over" ? "Moving to next week"
       : m.already_bought ? "Already bought" : !m.recipe ? "No recipe linked" : m.makes ? `Makes ${num(m.makes)}` : "Needs its servings filled in";
-    return `<button class="picked ${m.cooked ? "done" : m.slot === "Carry over" ? "carry" : ""}" data-do="meal" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><i>${esc(line)}</i>${m.already_bought || m.cooked || !this._buying(m) ? "" : `<i>${this._buying(m)}</i>`}</button>`;
+    return `<button class="picked ${m.cooked ? "done" : m.slot === "Carry over" ? "carry" : ""}" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><i>${esc(line)}</i>${m.already_bought || m.cooked || !this._buying(m) ? "" : `<i>${this._buying(m)}</i>`}</button>`;
   }
   do_week({ week }) { this.showWeek(week || null); }
-  async do_confirm({ id }) { await this.call("meal", { meal: id, action: "confirm" }); }
-  async do_leftovers({ day }) { await this.call("add_meal", { week: this.view.week, day }); }
   do_newweek({ week }) {
     this.show(() => {
       const carry = this.view.meals.filter((m) => m.slot === "Carry over" && !m.cooked);
@@ -584,28 +622,135 @@ class DinnersCard extends KitchenCard {
     });
   }
   async do_startweek({ week }) { const { ok } = await this.call("start_week", { week }); if (ok) this.dialog.close(); }
+
+  /* A dinner opened from the week: its recipe, with what you can do about the dinner around it. */
   do_meal({ id }) {
-    this.show(() => {
+    this.form = null; this.edit = false;
+    this.dialog.className = "big";
+    this.show(async () => {
       const m = this.view.meals.find((x) => x.id === id);
       if (!m) return null;
-      const cook = m.type !== "Leftovers";
-      return `<div class="sheet"><header><h1 id="dt">${esc(m.title)}</h1><button class="btn small" data-do="close">Close</button></header>
-        <p class="sub">${LONG[m.day]}</p>${m.why ? `<p style="margin-top:10px">${esc(m.why)}</p>` : ""}
-        ${cook && m.recipe ? `<div class="acts"><button class="btn go" data-do="recipe" data-id="${m.recipe}">Open the recipe</button></div>` : ""}
-        ${cook && m.choices.length && !m.already_bought ? `<h2>What to buy for it</h2>${this._choose(m)}<p class="sub" style="margin-top:10px">The shopping list follows what you pick.</p>` : ""}
-        ${cook && !m.already_bought ? `<h2>Servings to make</h2><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings to make" value="${m.makes ?? ""}" data-set="makes" data-id="${id}">${m.servings ? `<button class="btn small" data-do="usual" data-id="${id}">Use the recipe's amount</button>` : `<span class="sub">Changing this changes the shopping list.</span>`}</div>` : ""}
-        ${cook ? `<h2>After dinner</h2><div class="acts"><button class="btn ${m.cooked ? "on" : ""}" data-do="cooked" data-id="${id}" data-value="${m.cooked ? "" : "1"}">${m.cooked ? "Cooked. Undo" : "We cooked it"}</button>${m.cooked ? RATINGS.map((r) => `<button class="btn ${m.rating === r ? "on" : ""}" data-do="rate" data-id="${id}" data-value="${m.rating === r ? "" : r}">${r}</button>`).join("") : ""}</div>` : ""}
-        <h2>Change the day</h2><div class="days">${DAYS.map((d) => `<button class="btn ${d === m.day ? "on" : ""}" data-do="move" data-id="${id}" data-value="${d}" aria-label="${LONG[d]}">${d}</button>`).join("")}</div>
-        <div class="acts" style="margin-top:24px">${cook && !m.cooked ? (m.slot === "Carry over" ? `<button class="btn" data-do="confirm" data-id="${id}">Keep it this week</button>` : `<button class="btn" data-do="carry" data-id="${id}">Move to next week</button>`) : ""}
-        <button class="btn" data-do="putback" data-id="${id}">Take it off ${LONG[m.day]}</button></div></div>`;
+      const picked = m.slot === "Confirmed" || m.slot === "Carry over", plan = { above: picked ? this._tonight(m) : "", under: this._foot(m.day, picked, id) };
+      const why = m.why && !picked ? `<p style="margin-top:12px;max-width:70ch"><span class="sub">Why this one:</span> ${esc(m.why)}</p>` : "";
+      const html = m.recipe && m.type !== "Leftovers" ? await this._recipe(m.recipe, { ...plan, above: plan.above || why }) : null;
+      return html || `<div class="sheet"><header><h1 id="dt">${esc(m.title)}</h1><button class="btn small" data-do="close">Close</button></header>${m.type === "Leftovers" ? `<p class="sub">Nothing to buy.</p>` : `<p class="sub">This one has no recipe linked.</p>`}${why}${plan.above}${plan.under}</div>`;
     });
   }
+  do_leftovers({ day }) {
+    this.show(() => `<div class="sheet"><header><h1 id="dt">Leftovers</h1><button class="btn small" data-do="close">Close</button></header><p style="margin-bottom:20px">A night with nothing to buy and nothing to cook. It replaces what was picked for that day.</p>${this._foot(day, false, "leftovers")}</div>`);
+  }
+  _foot(day, picked, id) {
+    return `<div class="foot"><span class="sub">${picked ? "Move it to" : "Put it on"}</span><div class="days">${DAYS.map((d) => `<button class="btn ${picked && d === day ? "on" : ""}" data-do="place" data-id="${id}" data-day="${d}" ${picked && d === day ? "disabled" : ""} aria-label="${picked ? "Move it to" : "Put it on"} ${LONG[d]}">${d}</button>`).join("")}</div></div>`;
+  }
+  _tonight(m) {
+    const id = m.id, cook = m.type !== "Leftovers";
+    return `<div class="tonight"><h2>${m.slot === "Carry over" ? "Moving to next week" : `Planned for ${LONG[m.day]}`}</h2>${m.why ? `<p style="max-width:70ch">${esc(m.why)}</p>` : ""}
+      ${cook && m.choices.length && !m.already_bought ? `<h2>What to buy for it</h2>${this._choose(m)}<p class="sub" style="margin-top:10px">The shopping list follows what you pick.</p>` : ""}
+      ${cook && !m.already_bought ? `<h2>Servings to make</h2><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings to make" value="${m.makes ?? ""}" data-set="makes" data-id="${id}">${m.servings ? `<button class="btn small" data-do="usual" data-id="${id}">Use the recipe's amount</button>` : `<span class="sub">Changing this changes the shopping list.</span>`}</div>` : ""}
+      <div class="acts" style="margin-top:14px">${cook ? `<button class="btn ${m.cooked ? "on" : ""}" data-do="cooked" data-id="${id}" data-value="${m.cooked ? "" : "1"}">${m.cooked ? "Cooked. Undo" : "We cooked it"}</button>${m.cooked ? RATINGS.map((r) => `<button class="btn ${m.rating === r ? "on" : ""}" data-do="rate" data-id="${id}" data-value="${m.rating === r ? "" : r}">${r}</button>`).join("") : ""}` : ""}
+      ${cook && !m.cooked ? (m.slot === "Carry over" ? `<button class="btn" data-do="keep" data-id="${id}">Keep it this week</button>` : `<button class="btn" data-do="carry" data-id="${id}">Move to next week</button>`) : ""}
+      <button class="btn" data-do="putback" data-id="${id}">Take it off ${LONG[m.day]}</button></div></div>`;
+  }
+  async place(id, day) {
+    const { ok, result } = await this.call("place", { week: this.view.week, day, ...(id === "leftovers" ? {} : { meal: id }) });
+    if (ok && result.said) this.toast(result.said, { label: "Undo", run: () => this._undo(result.undo) });
+    return ok;
+  }
+  async do_place({ id, day }) { if (await this.place(id, day)) { const t = this.toaster; this.dialog.close(); this.shadowRoot.append(t); } }
+  do_keep({ id }) { this._act(id, "confirm"); }
+
+  /* Dragging. A mouse picks a dinner up as soon as it moves with the button down. A finger has to rest
+     on it for a moment first, so that swiping over the page still scrolls it. */
+  _dragging() {
+    this.shadowRoot.insertBefore(Object.assign(document.createElement("div"), { id: "strip" }), this.dialog);
+    this.strip = this.shadowRoot.getElementById("strip");
+    this._moves = (e) => this._drag(e);
+    this._ends = (e) => this._drop(e);
+    this._keys = (e) => { if (e.key === "Escape" && this.held?.on) { e.preventDefault(); e.stopPropagation(); this._drop(e); } };
+    this.page.addEventListener("pointerdown", (e) => this._hold(e));
+    this.page.addEventListener("dragstart", (e) => e.preventDefault());
+    this.page.addEventListener("contextmenu", (e) => { if (this.held?.touch) e.preventDefault(); });
+    this.page.addEventListener("touchmove", (e) => { if (this.held?.on) e.preventDefault(); }, { passive: false });
+  }
+  disconnectedCallback() { this._drop({}); super.disconnectedCallback(); }
+  _hold(e) {
+    const el = e.target.closest("[data-drag]");
+    if (this.held) { this._drop({}); return; }
+    if (!el || e.button || !e.isPrimary) return;
+    this.held = { el, id: el.dataset.drag, from: el.closest("[data-drop]").dataset.drop, pointer: e.pointerId, touch: e.pointerType === "touch", x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, on: false, moved: false };
+    if (this.held.touch) this.held.timer = setTimeout(() => { navigator.vibrate?.(15); this._lift(); }, 320);
+    for (const [n, f] of [["pointermove", this._moves], ["pointerup", this._ends], ["pointercancel", this._ends], ["keydown", this._keys]]) window.addEventListener(n, f, true);
+  }
+  _lift() {
+    const h = this.held, m = this.view.meals.find((x) => x.id === h.id);
+    h.on = true;
+    h.picked = !!m && !EFFORTS.includes(m.slot);
+    h.ghost = document.createElement("div");
+    h.ghost.id = "ghost";
+    h.ghost.innerHTML = `${esc(m ? m.title : "Leftovers")}<span></span>`;
+    this.shadowRoot.append(h.ghost);
+    h.el.classList.add("lifted");
+    this.page.classList.add("dragging");
+    this.strip.innerHTML = DAYS.map((d) => { const on = this._on(d); return `<div data-drop="${d}" class="${on.length ? "full" : ""}">${d}<span>${on.length ? "Planned" : "Open"}</span></div>`; }).join("");
+    this.strip.classList.add("show");
+    this._over();
+  }
+  _on(day) { return this.view.meals.filter((m) => m.day === day && m.id !== this.held?.id && (m.slot === "Confirmed" || m.slot === "Carry over")); }
+  _drag(e) {
+    const h = this.held;
+    if (!h || e.pointerId !== h.pointer) return;
+    h.x = e.clientX; h.y = e.clientY;
+    const far = Math.hypot(h.x - h.sx, h.y - h.sy) > (h.touch ? 10 : 6);
+    if (!h.on) {
+      if (!far) return;
+      if (h.touch) { this._drop({}); return; }
+      this._lift();
+    }
+    h.moved ||= far;
+    e.preventDefault();
+    this._over();
+  }
+  /* Which day is under it. On its own day an idea has to be over the dinner's spot, or a slip of the hand would pick it. */
+  _over() {
+    const h = this.held, hit = this.shadowRoot.elementFromPoint(h.x, h.y)?.closest?.("[data-drop]");
+    let day = hit?.dataset.drop || null;
+    if (day === h.from && (h.picked || (hit.classList.contains("day") && !this._within(hit.querySelector(".spot"), h)))) day = null;
+    h.day = day;
+    this.shadowRoot.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+    if (day) { hit.classList.add("over"); hit.querySelector(".spot")?.classList.add("over"); }
+    const there = day ? this._on(day) : [], other = there.find((m) => h.picked || (m.slot === "Confirmed" && !m.added)) || null;
+    h.ghost.lastElementChild.textContent = !day ? "Drop it on a day" : !other ? (there.length ? `${LONG[day]}, beside ${there[0].title}` : LONG[day]) : h.picked ? `${LONG[day]}, trades with ${other.title}` : `${LONG[day]}, instead of ${other.title}`;
+    const w = h.ghost.offsetWidth, tall = h.ghost.offsetHeight, up = h.touch ? tall + 26 : -14;
+    h.ghost.style.transform = `translate(${Math.max(6, Math.min(h.x + (h.touch ? -w / 2 : 14), innerWidth - w - 6))}px, ${Math.max(6, Math.min(h.y - up, innerHeight - tall - 6))}px)`;
+  }
+  _within(el, { x, y }) { const r = el.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }
+  _drop(e) {
+    const h = this.held;
+    if (!h || (e.pointerId !== undefined && e.pointerId !== h.pointer)) return;
+    clearTimeout(h.timer);
+    for (const [n, f] of [["pointermove", this._moves], ["pointerup", this._ends], ["pointercancel", this._ends], ["keydown", this._keys]]) window.removeEventListener(n, f, true);
+    this.held = null;
+    if (h.on) {
+      // The browser calls the end of a drag a click as well.
+      this._skip = true;
+      setTimeout(() => { this._skip = false; }, 60);
+      h.ghost.remove();
+      h.el.classList.remove("lifted");
+      this.page.classList.remove("dragging");
+      this.strip.classList.remove("show");
+      this.shadowRoot.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+      if (e.type === "pointerup" && !h.moved) this["do_" + h.el.dataset.do](h.el.dataset, h.el);
+      else if (e.type === "pointerup" && h.day) this.place(h.id, h.day);
+    }
+    if (this._stale) { this._stale = false; setTimeout(() => this.feed && this._draw()); }
+  }
+  _click(e) { if (this._skip) { e.preventDefault(); return; } super._click(e); }
+
   do_pickone({ id, group, options }) { this._act(id, "pick", { group, options: JSON.parse(options) }); }
   _act(id, action, value) { return this.call("meal", { meal: id, action, ...(value === undefined ? {} : { value }) }); }
   do_cooked({ id, value }) { this._act(id, "cooked", !!value); }
   do_over({ id }) { this._act(id, "carry_over"); }
   do_rate({ id, value }) { this._act(id, "rate", value || null); }
-  do_move({ id, value }) { this._act(id, "move", value); }
   do_usual({ id }) { this._act(id, "servings", null); }
   set_makes({ id }, value) { if (value) this._act(id, "servings", Number(value)); }
   async do_carry({ id }) { const { ok } = await this._act(id, "carry_over"); if (ok) { this.dialog.close(); } }
@@ -653,9 +798,9 @@ class GroceriesCard extends KitchenCard {
     const need = amount(x.need, x.unit);
     return `<li class="item"><button class="tick" data-do="have" data-id="${x.ingredient}" data-value="${x.have_it ? "" : "1"}" aria-pressed="${x.have_it || covered}" aria-label="${esc(x.name)} is in the house" ${covered ? "disabled" : ""}></button>
       <button class="what" data-do="expand" data-id="${x.ingredient}" aria-expanded="${open}"><b>${esc(x.name)}</b>${x.packages && !x.have_it ? `<span class="buy"><b>${x.packages}</b> × ${esc(x.package)}</span>` : ""}
-      <span class="sub">${x.have_it ? `Need ${need}` : covered ? `Need ${need}, you have ${amount(x.on_hand, x.unit)}` : `Need ${need}${x.on_hand ? `, have ${amount(x.on_hand, x.unit)}` : ""}${x.left > 0 ? `, ${amount(x.left, x.unit)} left over` : ", uses it all"}`}</span></button>
+      <span class="sub">${x.have_it ? `Need ${need}` : covered ? `Need ${need}, you have ${amount(x.on_hand, x.unit)}` : `Need ${need}${x.on_hand ? `, have ${amount(x.on_hand, x.unit)}` : ""}${x.left > 0 ? `, ${amount(x.left, x.unit)} left over` : ", uses it all"}`}</span>${x.forms ? `<span class="sub">In one piece, for ${esc(x.forms.map((f) => `${amount(f.need, x.unit)}${/^(block|wedge)$/.test(f.form) ? "" : ` ${f.form}`}`).join(" and "))}</span>` : ""}</button>
       ${open ? `<div class="detail"><ul>${x.uses.map((u) => `<li>${u.day ? `${LONG[u.day]}, ` : ""}${esc(u.title)}: ${amount(u.qty, x.unit)}${u.as_written ? ` <span class="sub">(recipe says “${esc(u.as_written)}”${u.share < 1 ? `, and you're buying ${u.share === 0.5 ? "half" : "part"} of it` : ""})</span>` : ""}</li>`).join("")}</ul>
-      <div class="step"><label for="h${x.ingredient}">On hand</label><input class="field" id="h${x.ingredient}" type="number" inputmode="decimal" min="0" step="any" value="${x.on_hand ?? ""}" data-set="onhand" data-id="${x.ingredient}"><span class="sub">${esc(x.unit === "count" ? "" : x.unit)}</span></div>
+      <div class="step"><label for="h${x.ingredient}">On hand</label><input class="field" id="h${x.ingredient}" type="number" inputmode="decimal" min="0" step="any" value="${(x.forms ? x.own_on_hand : x.on_hand) ?? ""}" data-set="onhand" data-id="${x.ingredient}"><span class="sub">${esc(x.unit === "count" ? "" : x.unit)}</span></div>
       <div class="step"><label for="p${x.ingredient}">One package holds</label><input class="field" id="p${x.ingredient}" type="number" inputmode="decimal" min="0" step="any" value="${x.package_size}" data-set="size" data-id="${x.ingredient}"><span class="sub">${esc(x.unit === "count" ? "" : x.unit)}</span></div>
       ${x.size_checked ? `<p class="sub" style="margin-top:8px">Package size checked against the store.</p>` : `<button class="linkish" data-do="sizeok" data-id="${x.ingredient}">This size is a guess. Mark it as right</button>`}</div>` : ""}</li>`;
   }

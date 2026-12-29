@@ -81,6 +81,8 @@ class Kitchen:
         """Read the saved data."""
         if saved := await self._store.async_load():
             self.data = {**_empty(self.this_week()), **saved}
+            if self._add_blocks():
+                self._store.async_delay_save(lambda: self.data, SAVE_DELAY)
 
     async def async_close(self) -> None:
         """Write any waiting change, and tell open pages to ask again."""
@@ -101,11 +103,23 @@ class Kitchen:
 
     @callback
     def changed(self, recipes: bool = False) -> None:
+        self._add_blocks()
         if recipes:
             self._warnings = None
         self._store.async_delay_save(lambda: self.data, SAVE_DELAY)
         for listener in list(self._listeners):
             listener()
+
+    def _add_blocks(self) -> bool:
+        """A cheese that comes in several forms gets a block to buy in their place."""
+        names = rules.missing_blocks(self.data)
+        for name in names:
+            key = _new_id()
+            self.data["ingredients"][key] = {
+                "id": key, "name": f"{name}, block", "category": "Dairy & eggs", "unit": "oz", "package": "8 oz block", "package_size": 8, "on_hand": None, "had": None,
+                "have_it": False, "staple": False, "size_checked": False, "keeps": "A few weeks", "price": None, "notes": "Bought when dinners need this cheese in more than one form.",
+            }  # fmt: skip
+        return bool(names)
 
     @callback
     def async_set_calendar(self, sent: Data, status: Data) -> None:

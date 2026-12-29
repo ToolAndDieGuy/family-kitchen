@@ -30,7 +30,7 @@ const remember = (key, value) => {
 };
 
 const CSS = `
-:host { display: flex; flex-direction: column; height: 100%; background: var(--primary-background-color); }
+:host { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); background: var(--primary-background-color); }
 #page { display: contents; }
 .bar { display: flex; align-items: center; gap: 4px; padding: 0 12px; padding-top: env(safe-area-inset-top, 0); min-height: 56px; border-bottom: 1px solid var(--line); background: var(--app-header-background-color, var(--primary-background-color)); color: var(--app-header-text-color, inherit); flex: none; }
 .bar b { font-size: 20px; font-weight: 500; margin: 0 18px 0 6px; white-space: nowrap; }
@@ -135,8 +135,6 @@ details.rest summary { display: none; }
 #pop p { padding: 4px 8px 8px; font-size: 15px; }
 #pop .acts { margin-top: 6px; }
 .shade { display: none; }
-.toast { display: flex; align-items: center; gap: 18px; }
-.toast button { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; min-height: 36px; white-space: nowrap; }
 .ingt { min-width: 1120px; }
 .scrollx { overflow-x: auto; }
 
@@ -154,14 +152,16 @@ details.rest summary { display: none; }
 }
 `;
 
-/* Inside the app, a recipe opens as a page. On a dashboard it opens on top. */
+/* Inside the app, a recipe opens as a page. From the week it opens on top, to look at while planning. */
 const go = (path, replace = false) => {
   history[replace ? "replaceState" : "pushState"](null, "", path);
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace } }));
 };
+// A screen that stays open through an update loads this file a second time. It keeps what it has until it's refreshed.
+const define = (tag, cls) => { if (!customElements.get(tag)) customElements.define(tag, cls); };
 const inApp = (Card) => class extends Card { do_recipe({ id }) { this.dialog.close(); go(`${BASE}/recipes/${id}`); } };
-customElements.define("family-kitchen-app-dinners", inApp(DinnersCard));
-customElements.define("family-kitchen-app-groceries", inApp(GroceriesCard));
+define("family-kitchen-app-dinners", class extends DinnersCard {});
+define("family-kitchen-app-groceries", inApp(GroceriesCard));
 
 class FamilyKitchenPanel extends KitchenCard {
   constructor() {
@@ -306,16 +306,6 @@ class FamilyKitchenPanel extends KitchenCard {
     return result || {};
   }
   async _undo(undo) { const { ok } = await this.call("undo", { undo }); if (ok) { this.draft = null; this.toast("Changed back."); } }
-  toast(text, act) {
-    super.toast(text);
-    if (!act) return;
-    const box = this.toaster.querySelector(".toast"), b = document.createElement("button");
-    b.textContent = act.label;
-    b.addEventListener("click", (e) => { e.stopPropagation(); this.toaster.innerHTML = ""; act.run(); });
-    box.append(b);
-    clearTimeout(this._t);
-    this._t = setTimeout(() => { this.toaster.innerHTML = ""; }, 9000);
-  }
 
   /* The little window. pop = {key, title, body(), and what its controls do}. */
   _popup(key, pop) {
@@ -683,4 +673,4 @@ const grow = (el) => { el.style.height = "auto"; el.style.height = `${el.scrollH
 const CSS_escape = (key) => CSS_ESCAPER(String(key));
 const CSS_ESCAPER = (text) => window.CSS.escape(text);
 
-customElements.define("family-kitchen-panel", FamilyKitchenPanel);
+define("family-kitchen-panel", FamilyKitchenPanel);

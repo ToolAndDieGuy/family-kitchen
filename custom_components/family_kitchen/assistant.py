@@ -202,6 +202,7 @@ class Assistant:
                         "item": line["name"], "packages": line["packages"], "package": line["package"], "aisle": line["category"],
                         "dinners_need": f"{quantity.plain(line['need'])} {line['unit']}", "have": line["on_hand"],
                         "package_size_is_a_guess": not line["size_checked"], "for": sorted({use["title"] for use in line["uses"]}),
+                        **({"buy_it_whole": f"In one piece, not {rules.said_forms(line, amounts=False)}. They grate it themselves."} if line.get("forms") else {}),
                     }
                     for line in approval["list"]["buy"]
                 ],

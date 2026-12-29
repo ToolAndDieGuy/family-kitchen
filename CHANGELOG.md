@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+- **Dinners: a click only reads.** It opens the recipe in a large window on top of the week. For a dinner that's planned, the same window has
+  its servings, choices, "We cooked it", and taking it off.
+- **Hold and drag a dinner to put it on a day.** An idea takes the place of what was picked there, and two picked dinners trade places. On a phone,
+  a strip with the seven days comes up to drop on. Every drop can be undone. The days along the bottom of the window do the same without dragging.
+- **One block when a cheese is needed in several forms**: grated and shredded Parmesan become one line, "Parmesan, block", with what it's for.
+  A cheese needed in one form is bought the way the recipe wants it. The block's size can be changed like any other package.
+- The app fits the screen, so it scrolls with a finger on phones and wall screens and the tabs stay in view.
+- From the next update on, changes to the pages alone show up after reloading the integration, without restarting Home Assistant.
+
 ## 0.6.0
 
 - **Family Kitchen is its own app in the sidebar**, with Dinners, Groceries, Recipes and Ingredients. The dashboard cards still work.

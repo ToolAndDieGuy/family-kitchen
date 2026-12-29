@@ -22,6 +22,7 @@ alongside any dashboard, Family Hub included, and needs no other service.
 - The stored amount is compared with the recipe's own wording, and with other recipes that use the same ingredient.
 - An ingredient in the recipe's own list that no shopping line covers is pointed out, on the recipe and before you shop.
 - A dinner moved to next week is never bought twice.
+- A cheese that dinners need in several forms (grated and shredded) is bought as one block.
 
 ## Show dinners on the family calendar
 
@@ -72,7 +73,7 @@ Then go to **Settings → Devices & services → Add integration → Family Kitc
 
 ## Open it
 
-**Family Kitchen** appears in the sidebar. Click a field to change it: it saves when you leave it, and you can undo from the message
+**Family Kitchen** appears in the sidebar. On Dinners, click a dinner to read it, and hold and drag it to put it on a day. Elsewhere, click a field to change it: it saves when you leave it, and you can undo from the message
 that follows. Everyone who can log in to Home Assistant can edit. An empty kitchen asks an administrator for a kitchen file.
 
 To hide it from the sidebar, use Home Assistant's own sidebar settings.

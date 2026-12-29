@@ -66,15 +66,21 @@ class Editor:
         if changed:
             answer["undo"] = uuid.uuid4().hex
             self.kitchen.undo[answer["undo"]] = changed
-            while len(self.kitchen.undo) > UNDO_KEPT:
-                self.kitchen.undo.pop(next(iter(self.kitchen.undo)))
+            self._forget_old_tickets()
             self.kitchen.changed(recipes=True)
+
+    def _forget_old_tickets(self) -> None:
+        while len(self.kitchen.undo) > UNDO_KEPT:
+            self.kitchen.undo.pop(next(iter(self.kitchen.undo)))
 
     @callback
     def undo(self, ticket: str) -> None:
         """Put a change back, unless something else has changed there since."""
         if (changed := self.kitchen.undo.get(ticket)) is None:
             raise KitchenError("That change can't be undone any more.")
+        if "meals" in changed:
+            self._undo_place(ticket, changed["meals"])
+            return
         for key, what in changed.items():
             recipe = self.kitchen._recipe(key)
             if any(recipe.get(field) != value for field, value in what["after"].items()):
@@ -86,6 +92,53 @@ class Editor:
                 recipe["review"] = what["review"]
         del self.kitchen.undo[ticket]
         self.kitchen.changed(recipes=True)
+
+    # Dinners
+
+    @callback
+    def place(self, meal_id: str | None, week: str, day: str) -> Data:
+        """Put a dinner on a day, or a leftovers night when there is no dinner. Hands out a ticket for undoing it."""
+        meals = self.data["meals"]
+        before = copy.deepcopy(meals)
+        if meal_id is None:
+            title = "Leftovers"
+            if any(meal["week"] == week and meal["day"] == day and meal["slot"] == rules.CONFIRMED and meal["type"] == rules.LEFTOVERS for meal in meals.values()):
+                raise KitchenError(f"{rules.LONG_DAYS[day]} is a leftovers night already.")
+            self.kitchen.add_meal(week, day, None)
+            moved = [old for key, old in before.items() if key not in meals or meals[key]["slot"] != old["slot"]]
+            said = [f"{old['title']} went back to the ideas." for old in moved if old["type"] != rules.LEFTOVERS]
+        else:
+            meal = self.kitchen._meal(meal_id)
+            title, was, picked = meal["title"], meal["day"], meal["slot"] in (rules.CONFIRMED, rules.CARRY)
+            moved = rules.place(self.data, meal_id, day)
+            said = [
+                f"{other['title']} moved to {rules.LONG_DAYS[was]}." if picked else f"{other['title']} went back to the ideas."
+                for other in moved if picked or other["type"] != rules.LEFTOVERS
+            ]  # fmt: skip
+        changed = {
+            key: {"before": copy.deepcopy(before.get(key)), "after": copy.deepcopy(meals.get(key))}
+            for key in {**before, **meals} if before.get(key) != meals.get(key)
+        }  # fmt: skip
+        if not changed:
+            return {"undo": None, "said": None}
+        ticket = uuid.uuid4().hex
+        self.kitchen.undo[ticket] = {"meals": changed}
+        self._forget_old_tickets()
+        self.kitchen.changed()
+        return {"undo": ticket, "said": " ".join([f"{title} is on {rules.LONG_DAYS[day]}.", *said])}
+
+    def _undo_place(self, ticket: str, changed: Data) -> None:
+        """Put dinners back on the days they had."""
+        meals = self.data["meals"]
+        if any(meals.get(key) != what["after"] for key, what in changed.items()):
+            raise KitchenError("Those dinners were changed again since. Nothing was undone.")
+        for key, what in changed.items():
+            if what["before"] is None:
+                del meals[key]
+            else:
+                meals[key] = copy.deepcopy(what["before"])
+        del self.kitchen.undo[ticket]
+        self.kitchen.changed()
 
     # Recipe fields
 
