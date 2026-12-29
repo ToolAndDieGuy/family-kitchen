@@ -133,6 +133,8 @@ button:disabled { opacity: .45; cursor: default; }
 .photo { float: right; width: min(340px, 42%); aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; margin: 0 0 16px 24px; }
 .sheet .note, .sheet .form { display: flow-root; }
 .sheet .two { clear: right; }
+.option b { display: block; font-weight: inherit; }
+.option img { display: block; width: 100%; margin: 2px 0 9px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: var(--line); }
 .picked { overflow: hidden; }
 .picked img { display: block; width: calc(100% + 28px); margin: -14px -14px 12px; aspect-ratio: 16 / 9; object-fit: cover; }
 .entry.pic { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 0 14px; align-items: center; }
@@ -177,6 +179,9 @@ dialog.big { width: min(1240px, 96vw); }
 .foot .days { flex: 1; } .foot .btn { min-height: 46px; }
 .tonight { border: 1px solid var(--line); border-radius: 12px; padding: 4px 18px 18px; margin: 16px 0 6px; } .tonight h2 { font-size: 18px; margin: 14px 0 4px; } .tonight .acts { margin-top: 8px; }
 @media (max-width: 1100px) {
+  /* Room beside the name here: the photo goes next to it, so the list stays short. */
+  .option { display: flow-root; }
+  .option img { float: left; width: 96px; margin: 0 14px 0 0; aspect-ratio: 4 / 3; }
   .week { grid-template-columns: 1fr; border-top: 0; }
   .day { border-right: 0; border-top: 1px solid var(--line); padding: 14px 10px; }
   .picked, .empty { min-height: 0; }
@@ -598,8 +603,8 @@ class DinnersCard extends KitchenCard {
     const v = this.view;
     const picked = meals.filter((m) => m.slot === "Confirmed" || m.slot === "Carry over");
     const options = meals.filter((m) => EFFORTS.includes(m.slot));
-    const list = options.map((m) => `<li><button class="option" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${esc(m.title)}<span>${esc(m.slot)} effort${this._buying(m, true) ? `, ${this._buying(m, true).toLowerCase()}` : ""}</span></button></li>`).join("")
-      + (picked.some((m) => m.type === "Leftovers") ? "" : `<li><button class="option" data-do="leftovers" data-drag="leftovers" data-day="${day}">Leftovers<span>Nothing to buy</span></button></li>`);
+    const list = options.map((m) => `<li><button class="option" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><span>${esc(m.slot)} effort${this._buying(m, true) ? `, ${this._buying(m, true).toLowerCase()}` : ""}</span></button></li>`).join("")
+      + (picked.some((m) => m.type === "Leftovers") ? "" : `<li><button class="option" data-do="leftovers" data-drag="leftovers" data-day="${day}"><b>Leftovers</b><span>Nothing to buy</span></button></li>`);
     return `<section class="day ${date === v.today ? "today" : ""}" data-drop="${day}"><h2>${LONG[day]}<span>${date === v.today ? "Today" : shortDate(date)}</span></h2>
       <div class="spot">${picked.map((m) => this._pick(m, date < v.today)).join("") || `<div class="empty">${v.meals.some((m) => EFFORTS.includes(m.slot)) ? "Drag a dinner here" : "Nothing planned. Open Recipes to add a dinner."}</div>`}</div>
       ${picked.length ? (list ? `<details class="opts" data-day="${day}" ${open ? "open" : ""}><summary>Other ideas</summary><ul>${list}</ul></details>` : "") : `<ul>${list}</ul>`}</section>`;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- The ideas under each day show their recipe's photo. Reloading the integration is enough to see it.
+
 ## 0.7.0
 
 - **Dinners: a click only reads.** It opens the recipe in a large window on top of the week. For a dinner that's planned, the same window has
