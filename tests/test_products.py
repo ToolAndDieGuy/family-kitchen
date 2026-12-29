@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 
 import pytest
-from test_rules import WEEK, item, kitchen, meal, products, recipe, rules
+from test_rules import WEEK, cart, item, kitchen, meal, products, recipe, rules
 
 TODAY = "2027-01-05"
 
@@ -246,3 +246,105 @@ def test_reading_the_research_file():
 def test_reading_the_brand_file():
     kind, rows, bad = products.read_files("date,ingredient,brand chosen,who chose it\n2026-12-30,Butter,Kerrygold,Alex\n")
     assert (kind, bad, rows) == ("brands", [], [{"at": "2026-12-30", "ingredient": "Butter", "brand": "Kerrygold", "by": "Alex"}])
+
+
+# Sizes in another measure than the kitchen counts in
+
+
+@pytest.mark.parametrize(
+    ("name", "unit", "package", "holds", "label", "product", "expected", "estimated"),
+    [
+        ("Garlic powder", "tsp", "Jar (about 30 tsp)", 30, "3.4 oz", "", 36.38, True),
+        ("Black pepper", "tsp", "jar", 40, "1.5 oz", "", 18, True),
+        ("Ground cumin", "tsp", "Jar (about 30 tsp)", 30, "2 oz", "", 28.4, True),
+        ("Paprika", "tsp", "Jar (about 30 tsp)", 30, "2 oz", "", 25, True),
+        ("Smoked paprika", "tsp", "Jar (about 30 tsp)", 30, "2 oz", "", 25, True),
+        ("Cardamom, ground", "tsp", "Jar (about 20 tsp, estimated)", 20, "2 oz", "", 29, True),
+        ("Garlic salt", "tsp", "about 9 oz jar", 50, "4.5 oz", "", 25, False),  # the expected package says more
+        ("Cajun seasoning", "tsp", "jar", 30, "8 oz", "", None, False),  # every blend is different
+        ("Fresh ginger", "tsp", "1 piece", 10, "4 oz", "", None, False),
+        ("Garlic", "clove", "1 head (about 10 cloves)", 10, "each", "", 10, False),
+        ("Garlic", "clove", "1 head (about 10 cloves)", 10, "3 ct", "Garlic Bulb Sleeve, 3 ct", 30, False),
+        ("Garlic", "clove", "1 head (about 10 cloves)", 10, "1 lb", "", 80, True),
+        ("Elephant garlic", "clove", "1 head", 6, "1 lb", "", None, False),
+        ("Parsley", "tbsp", "1 bunch (about 16 tbsp chopped)", 16, "1 bunch", "", 16, False),
+        ("Parsley", "tbsp", "1 bunch (about 16 tbsp chopped)", 16, "each", "", 16, False),
+        ("Parsley", "tbsp", "1 bunch (about 16 tbsp chopped)", 16, "2 bunches", "", 32, False),
+        ("Parsley", "tbsp", "1 bunch (about 16 tbsp chopped)", 16, "2 oz", "", 16, True),
+        ("Lemon", "count", "1 lemon", 1, "2 lb bag", "", 8, True),
+        ("Lemon", "count", "1 lemon", 1, "bag", "Lemons, 2 lb", 8, True),
+        ("Lemon", "count", "1 lemon", 1, "5 ct", "", 5, False),
+        ("Yellow onions", "count", "3 lb bag", 6, "each", "", 1, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "8 ct, 16 oz", "", 32, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "4 x 4 oz", "", 32, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "4 sticks", "", 32, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "8 half sticks", "", 32, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "8 ct", "Unsalted Butter Half Sticks", 32, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "8 ct", "Unsalted Butter, 16 oz", 32, False),
+        ("Butter", "tbsp", "1 lb (4 sticks)", 32, "8 ct", "Unsalted Butter", None, False),  # one pound or two
+    ],
+)
+def test_sizes_in_another_measure(name, unit, package, holds, label, product, expected, estimated):
+    thing = {**item("x", unit, holds), "name": name, "package": package}
+    size = {"size": label, "product": product, "price": 3.0}
+    products.read_size(thing, size)
+    assert (size["holds"], size["estimated"]) == (expected, estimated)
+
+
+def test_an_estimate_is_called_a_guess_until_someone_types_it_in():
+    data = shop("garlic", sold("1 lb", 3.29), unit="clove", size=10, need=4)
+    assert line(data)["size_checked"] is False
+    size = data["ingredients"]["garlic"]["sizes"][0]
+    size.update(holds=70, by_hand=True)
+    products.read_size(data["ingredients"]["garlic"], size)
+    assert line(data)["size_checked"] is True and size["holds"] == 70
+
+
+def test_a_clearer_size_takes_the_place_of_one_nobody_could_read():
+    data = shop("butter", sold("8 ct", 4.49, product="Butter"), unit="tbsp", size=32, package="1 lb (4 sticks)")
+    thing = data["ingredients"]["butter"]
+    assert len(products.unread(data, thing)) == 1
+    products.record(data, thing, [sold("8 ct, 16 oz", 4.49, product="Butter")], TODAY, None, "research")
+    assert [(size["size"], size["holds"]) for size in thing["sizes"]] == [("8 ct, 16 oz", 32)] and products.unread(data, thing) == []
+
+
+# No brand
+
+
+@pytest.mark.parametrize("said", ["Non-Branded", "non branded", "Unbranded", "No brand", "none", "N/A", "Generic", ""])
+def test_loose_produce_is_bought_and_counts_as_looked_up(said):
+    data = shop("peppers", sold("each", 1.19, brand=said), unit="count", size=3, need=2)
+    thing = data["ingredients"]["peppers"]
+    assert asked(data) == "2 each" and line(data)["cost"] == 2.38 and line(data)["brand"] == "No brand"
+    assert products.why_research(data, thing, TODAY) is None
+
+
+def test_no_brand_doesnt_stand_in_for_a_brand_someone_chose():
+    data = shop("cheddar", sold("8 oz", 3.0, brand="Non-Branded"), brand="Tillamook")
+    assert asked(data) == "2 × 8.0 oz" and products.why_research(data, data["ingredients"]["cheddar"], TODAY) == "never researched"
+
+
+def test_no_brand_isnt_a_name_brand_to_choose():
+    data = shop("cheddar", sold("8 oz", 3.0, brand="Non-Branded"), brand_to_choose=True)
+    assert products.why_research(data, data["ingredients"]["cheddar"], TODAY) == "brands wanted"
+
+
+@pytest.mark.parametrize("brand", ["Brandless Foods", "Nonna's", "Generic Mills", "Meijer"])
+def test_real_brands_keep_their_name(brand):
+    assert products.brand_name(brand) == brand
+
+
+def test_what_an_earlier_version_saved_is_read_again_and_an_approval_stands():
+    data = shop("garlic", unit="clove", size=10, need=4, package="1 head (about 10 cloves)")
+    approve(data)
+    old = {"brand": "Non-Branded", "product": "Garlic", "price": 1.99, "at": TODAY, "history": [], "available": True}
+    data["ingredients"]["garlic"]["sizes"] = [{**old, "id": "a", "size": "3 ct", "holds": None, "each": 1.99}, {**old, "id": "b", "size": "each", "holds": 9, "by_hand": True, "each": 0.89}]
+    assert products.catch_up(data) is True and products.catch_up(data) is False
+    assert [(size["brand"], size["holds"]) for size in data["ingredients"]["garlic"]["sizes"]] == [("No brand", 30), ("No brand", 9)]
+    assert rules.changes(data["approvals"][WEEK]["list"], rules.shopping_list(data, WEEK)) == []
+
+
+def test_the_cart_reads_sizes_the_same_way():
+    want = {"ingredient": "l", "name": "Lemon", "need": 6, "packages": 6, "package_size": 1, "package": "1 lemon", "unit": "count", "on_hand": None}
+    said = cart.check({"buy": [want]}, [{"item": "Lemon", "product": "Lemons", "size": "2 lb bag", "count": 1}])["lines"][0]
+    assert said["status"] == "ok" and said["learn"] is None  # an estimate isn't a size to keep

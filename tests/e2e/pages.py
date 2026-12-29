@@ -142,7 +142,7 @@ async def main() -> None:
             check("a leftovers night is planned, by name", any(row["title"] == "Leftovers: Penne and Spinach Bake" for row in (await meals()).values()))
 
         print("\n# Cooking")
-        await page.get_by_role("button", name="Cook it").click()
+        await page.get_by_role("button", name="Cook it", exact=True).click()
         await page.wait_for_selector(D + " .stove")
         check("one step at a time", await page.locator(D + " .txt").inner_text() == made_up.STEPS[0] and await page.get_by_text("Step 1 of 3").count() == 1)
         await page.get_by_role("button", name="Next step").click()
@@ -234,7 +234,7 @@ async def main() -> None:
             await other.locator(f'{D} [data-drag="bake"]').first.click()
             await other.wait_for_selector(D + " .much")
             await shot(other, f"{name}-dinner")
-            await other.get_by_role("button", name="Cook it").click()
+            await other.get_by_role("button", name="Cook it", exact=True).click()
             await other.wait_for_selector(D + " .stove")
             await other.get_by_role("button", name="Next step").click()
             await other.wait_for_timeout(400)

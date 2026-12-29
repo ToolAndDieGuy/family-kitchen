@@ -382,7 +382,7 @@ SPECS = (
                             vol.Optional("products", description="One entry for every size and product that fits a recipe."): _list(
                                 vol.Schema(
                                     {
-                                        vol.Required("brand", description="As printed. 'Meijer' for the store's own brand."): _text(60),
+                                        vol.Required("brand", description="As printed. 'Meijer' for the store's own brand, 'No brand' for loose produce without one."): _text(60),
                                         vol.Required("product", description="The product's full name on the store's page."): _text(200),
                                         vol.Required("size", description="The size of one, as printed, like '16 oz', '2 x 8 oz', '12 ct', or 'per lb' or 'about 2.5 lb' for something sold by weight."): _text(80),
                                         vol.Optional("price", description="The regular price of one, in dollars. With by_weight, the price per pound."): AMOUNT,

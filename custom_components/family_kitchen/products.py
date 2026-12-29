@@ -19,6 +19,9 @@ from . import cart, quantity
 type Data = dict[str, Any]
 
 STORE_BRAND = "Meijer"
+# Loose produce mostly has no brand, and store pages have many ways to say so.
+NO_BRAND = "No brand"
+_NO_BRAND = re.compile(r"(?:non|not|un|no)?[\s-]*brand(?:ed|less)?|none|generic|n/?a|", re.I)
 SETTINGS: Data = {"brand": STORE_BRAND, "stale_days": 30, "servings": 2.5, "dinner_time": "18:00"}
 HISTORY_KEPT = 12
 # What the store didn't have last time isn't worth asking about every month.
@@ -44,17 +47,32 @@ def same(a: Any, b: Any) -> bool:
     return tidy(a).lower() == tidy(b).lower()
 
 
+def brand_name(text: Any) -> str:
+    """A brand as it's kept, with one name for everything that has none."""
+    brand = tidy(text)
+    return NO_BRAND if _NO_BRAND.fullmatch(brand) else brand
+
+
 def brand_of(data: Data, item: Data) -> str:
     """The brand this ingredient is bought in."""
     return item.get("brand") or setting(data, "brand")
+
+
+def fits_brand(data: Data, item: Data, brand: str) -> bool:
+    """Whether a product of this brand is one we'd buy.
+
+    What has no brand goes with the usual one: that's how loose garlic is sold. It doesn't
+    stand in for a brand someone chose.
+    """
+    wanted = brand_of(data, item)
+    return same(brand, wanted) or (same(brand, NO_BRAND) and same(wanted, setting(data, "brand")))
 
 
 def on_sale_here(data: Data, item: Data) -> list[Data]:
     """The sizes the list may choose from: the ingredient's brand, in stock, and with a size that could be read."""
     if item.get("pinned"):
         return []
-    brand = brand_of(data, item)
-    return [size for size in item.get("sizes") or [] if same(size["brand"], brand) and size.get("holds") and not size.get("gone") and size.get("available") is not False]
+    return [size for size in item.get("sizes") or [] if fits_brand(data, item, size["brand"]) and size.get("holds") and not size.get("gone") and size.get("available") is not False]
 
 
 def _pounds(label: str, holds: float | None, unit: str) -> float | None:
@@ -68,8 +86,11 @@ def _pounds(label: str, holds: float | None, unit: str) -> float | None:
 
 def read_size(item: Data, size: Data) -> None:
     """Work out how much a size holds in the ingredient's unit, and what one costs."""
-    if not size.get("by_hand"):
-        size["holds"] = cart.package_holds(size["size"], item["unit"], item.get("package"), item.get("package_size") or 0) or None
+    if size.get("by_hand"):
+        size["estimated"] = False
+    else:
+        found, guessed = cart.holds(size["size"], item["unit"], item.get("package"), item.get("package_size") or 0, item["name"], size.get("product") or "")
+        size["holds"], size["estimated"] = found or None, guessed
         if size["holds"]:
             size["holds"] = round(size["holds"], 4)
     price = size.get("price")
@@ -77,6 +98,25 @@ def read_size(item: Data, size: Data) -> None:
         pounds = _pounds(size["size"], size["holds"], item["unit"])
         price = price * pounds if pounds else None
     size["each"] = None if price is None else round(price, 2)
+
+
+def catch_up(data: Data) -> bool:
+    """Read the sizes on file that an earlier version couldn't. True when anything changed."""
+    changed = False
+    for item in data["ingredients"].values():
+        for size in item.get("sizes") or []:
+            if (brand := brand_name(size["brand"])) != size["brand"]:
+                size["brand"] = brand
+                changed = True
+            if not size.get("holds") and not size.get("by_hand") and item.get("unit"):
+                read_size(item, size)
+                changed = changed or bool(size["holds"])
+    return changed
+
+
+def unread(data: Data, item: Data) -> list[Data]:
+    """The sizes we'd buy if anyone knew how much is in them."""
+    return [size for size in item.get("sizes") or [] if not size.get("holds") and not size.get("gone") and fits_brand(data, item, size["brand"])]
 
 
 def choose(need: float, options: list[Data]) -> tuple[list[tuple[Data, int]], str | None]:
@@ -138,7 +178,8 @@ def buy(data: Data, item: Data, need: float, on_hand: float | None) -> Data | No
         packages = sum(count for _, count in chosen)
         return {
             "package": " + ".join(size["size"] for size, _ in shown), "package_size": round(total / packages, 4) if packages else shown[0][0]["holds"],
-            "size_checked": True, "packages": packages, "left": round(have + total - need, 2), "brand": brand_of(data, item), "why": why,
+            "size_checked": not any(size.get("estimated") for size, _ in shown), "packages": packages, "left": round(have + total - need, 2),
+            "brand": " or ".join(dict.fromkeys(size["brand"] for size, _ in shown)), "why": why,
             "products": [{**{key: size.get(key) for key in ("id", "brand", "product", "size", "holds")}, "count": count} for size, count in chosen],
         }  # fmt: skip
     size = item.get("package_size")
@@ -208,11 +249,17 @@ def record(data: Data, item: Data, products: list[Data], day: str, store: str | 
     sizes = item.setdefault("sizes", [])
     told: Data = {"saved": [], "moved": [], "unread": []}
     for given in products:
-        brand, name, label = tidy(given["brand"]), tidy(given.get("product")), tidy(given["size"])
+        brand, name, label = brand_name(given["brand"]), tidy(given.get("product")), tidy(given["size"])
         match = [size for size in sizes if same(size["brand"], brand) and same(size["size"], label)]
         known = next((size for size in match if same(size["product"], name)), None)
         if known is None and len(match) == 1 and (not name or source == "cart"):
             known = match[0]
+        if known is None and name and not given.get("gone"):
+            # The same product, sent again with a size that says more.
+            again = [size for size in sizes if same(size["brand"], brand) and same(size["product"], name) and not size.get("holds")]
+            if len(again) == 1:
+                known = again[0]
+                known["size"] = label
         if given.get("gone"):
             if known:
                 known.update(gone=True, at=day)
@@ -236,10 +283,10 @@ def record(data: Data, item: Data, products: list[Data], day: str, store: str | 
             else:
                 past.append({"at": day, "price": fresh["each"]})
             del past[:-HISTORY_KEPT]
-        row = {"product": fresh["product"], "size": label, "holds": fresh["holds"] and f"{quantity.plain(fresh['holds'])} {item['unit']}", "one_costs": fresh["each"]}
+        row = {"product": fresh["product"], "size": label, "holds": fresh["holds"] and f"{'about ' if fresh['estimated'] else ''}{quantity.plain(fresh['holds'])} {item['unit']}", "one_costs": fresh["each"]}
         told["saved"].append(row)
         if fresh["holds"] is None:
-            told["unread"].append(f"{fresh['product']}, “{label}”")
+            told["unread"].append(f"{fresh['product']}, “{label}” (counted in {item['unit']})")
         if was and fresh["each"] is not None and abs(fresh["each"] / was - 1) > MOVED:
             told["moved"].append(f"{fresh['product']} ({label}): ${was:.2f} → ${fresh['each']:.2f}")
     if source != "cart":
@@ -262,13 +309,13 @@ def brands(item: Data) -> list[Data]:
 def why_research(data: Data, item: Data, today: str) -> str | None:
     """Why the store has to be looked at for this ingredient, if it does."""
     if item.get("brand_to_choose"):
-        named = [entry for entry in brands(item) if not same(entry["brand"], STORE_BRAND)]
+        named = [entry for entry in brands(item) if not same(entry["brand"], STORE_BRAND) and not same(entry["brand"], NO_BRAND)]
         fresh = named and not is_stale(data, max(size["at"] for entry in named for size in entry["sizes"]), today)
         return None if fresh else "brands wanted"
     looked = item.get("research") or {}
     if looked and not looked.get("found"):
         return "not found last time" if looked["at"] <= (date.fromisoformat(today) - timedelta(days=NOT_FOUND_DAYS)).isoformat() else None
-    own = [size for size in item.get("sizes") or [] if same(size["brand"], brand_of(data, item)) and not size.get("gone")]
+    own = [size for size in item.get("sizes") or [] if fits_brand(data, item, size["brand"]) and not size.get("gone")]
     priced = [size["at"] for size in own if size.get("each") is not None]
     if not priced:
         if own:

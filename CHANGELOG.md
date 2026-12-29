@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1
+
+Restart Home Assistant after this one. Sizes already on file that couldn't be counted are read again when it starts, so nothing has to be looked up twice.
+
+- **More sizes can be counted.** Spices by the ounce, garlic by the sleeve or the pound, parsley by the bunch, lemons by the bag, and butter by the stick or half stick.
+  What's worked out from a usual weight is marked as an estimate, and an amount you type in goes before it.
+- **Loose produce counts as looked up.** What the store sells without a brand is bought along with the usual brand, so its price is used and it leaves the queue.
+  It doesn't replace a brand you chose.
+- **AI apps** are told every night which sizes still can't be counted. Sending the same product again with a clearer size corrects it instead of adding a second one.
+
 ## 0.8.0
 
 Restart Home Assistant after this one. Saved recipes, dinners and approvals carry over as they are.

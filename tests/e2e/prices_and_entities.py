@@ -79,6 +79,14 @@ async def main() -> None:
         unread = await house.call("record_store_research", store="Meijer, Testville", ingredients=[{"ingredient": "Yellow onions", "products": [sold("family pack", 3.0, "Onions")]}])
         check("a size that can't be read is asked about", len(unread["size_not_understood"]) == 1, unread)
 
+        check("and again in the next queue", [row["ingredient"] for row in (await house.call("get_research_queue"))["sizes_not_understood"]] == ["Yellow onions"])
+        await house.call("record_store_research", store="Meijer, Testville", ingredients=[{"ingredient": "Yellow onions", "products": [sold("3 lb", 3.0, "Onions")]}])
+        check("a clearer size settles it", "sizes_not_understood" not in await house.call("get_research_queue"))
+        loose = await house.call("record_store_research", store="Meijer, Testville", ingredients=[{"ingredient": "Garlic", "products": [sold("each", 0.89, "Garlic, large", "Non-Branded"), sold("1 lb", 3.29, "Garlic, 1 lb", "Non-Branded")]}])
+        check("loose garlic is read, and an estimate says so", [row["holds"] for row in loose["understood"][0]["products"]] == ["10 clove", "about 80 clove"], loose)
+        check("and leaves the queue", "Garlic" not in [row["ingredient"] for row in (await house.call("get_research_queue"))["queue"]])
+        check("and is priced on the list", line(await look(alex), "Garlic")["cost"] is not None)
+
         print("\n# The approved list")
         view = await look(alex)
         check("Alex approves", (await alex(K + "approve", week=WEEK, fingerprint=view["list"]["fingerprint"]))["success"])
