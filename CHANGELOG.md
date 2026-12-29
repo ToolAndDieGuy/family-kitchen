@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.2
+
+Restart Home Assistant after this one.
+
+- **The same package is only kept once.** "5 lb" and "5 lbs" of the same product are one bag. Doubles already on file are put together when Home Assistant starts, with the newest price.
+- Cream and milk by the "Pint" or "Quart", or in plain ounces, are read. So is a garlic sleeve written as "3 x 1 head".
+
 ## 0.8.1
 
 Restart Home Assistant after this one. Sizes already on file that couldn't be counted are read again when it starts, so nothing has to be looked up twice.

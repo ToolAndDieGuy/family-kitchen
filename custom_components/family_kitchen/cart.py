@@ -21,7 +21,10 @@ _DOZEN = re.compile(r"(\d+|half|a|one)?\s*-?\s*\bdozen\b", re.I)
 _MULTI = re.compile(r"(\d+)\s*(?:x|×|(?:-?\s*(?:ct|count|pk|pack)\b\.?)\s*[,/(x×-]?)\s*(?=\d)", re.I)
 _SINGLE = re.compile(r"\b(?:each|ea|loose|single|bunch|head|loaf|bulb|sold loose)\b", re.I)
 _PER_POUND = re.compile(r"^\s*(?:per|/|by the)\s*(?:lb|pound)\b", re.I)
-_BUNDLES = re.compile(r"(\d+)\s*-?\s*(?:bunches|heads|bulbs)\b", re.I)
+_BUNDLES = re.compile(r"(\d+)\s*-?\s*(?:(?:x|×)\s*1\s*)?(?:bunch(?:es)?|heads?|bulbs?)\b", re.I)
+# "Pint" on a carton of cream is one pint.
+_BARE = re.compile(r"^\s*(half[\s-]+)?(pint|quart|gallon)\s*$", re.I)
+_LIQUID = re.compile(r"\b(?:fl\.?\s*oz|pints?|quarts?|gallons?|ml|lit(?:er|re)s?)\b", re.I)
 _STICKS = re.compile(r"(\d+)\s*-?\s*(half[\s-]*)?sticks?\b", re.I)
 _HALF_STICK = re.compile(r"\bhalf[\s-]*sticks?\b", re.I)
 # Rounding on labels ("about 7 oz") shouldn't raise a flag.
@@ -67,7 +70,12 @@ def package_holds(label: str, unit: str, usual_label: str | None, usual_holds: f
     """
     if _PER_POUND.search(label):
         label = "1 lb"
+    if bare := _BARE.match(label):
+        label = f"{'0.5' if bare[1] else '1'} {bare[2]}"
     found_on = measured(label)
+    if unit in VOLUME and _LIQUID.search(usual_label or ""):
+        # Cream comes by the pint, so the ounces on its carton are fluid ones.
+        found_on = [(value, "floz" if written == "oz" else written) for value, written in found_on]
     butter = "stick" in f"{label} {usual_label or ''}".lower()
     if butter and (multi := _MULTI.search(label)):
         # No stick weighs more than 4 oz, so "8 ct, 16 oz" is 16 oz of butter and not 8 pounds.

@@ -348,3 +348,48 @@ def test_the_cart_reads_sizes_the_same_way():
     want = {"ingredient": "l", "name": "Lemon", "need": 6, "packages": 6, "package_size": 1, "package": "1 lemon", "unit": "count", "on_hand": None}
     said = cart.check({"buy": [want]}, [{"item": "Lemon", "product": "Lemons", "size": "2 lb bag", "count": 1}])["lines"][0]
     assert said["status"] == "ok" and said["learn"] is None  # an estimate isn't a size to keep
+
+
+# The same package written in two ways
+
+
+@pytest.mark.parametrize(("first", "second"), [("5 lb", "5 lbs"), ("0.75 lb", ".75 lb"), ("1 lb", "16 oz")])
+def test_the_same_package_is_kept_once(first, second):
+    data = shop("potatoes", sold(first, 3.49), day=days_ago(3), unit="lb", size=5)
+    products.record(data, data["ingredients"]["potatoes"], [sold(second, 3.99)], TODAY, None, "research")
+    sizes = data["ingredients"]["potatoes"]["sizes"]
+    assert [(size["price"], size["at"]) for size in sizes] == [(3.99, TODAY)] and len(sizes[0]["history"]) == 2
+
+
+def test_other_sizes_and_products_stay_apart():
+    data = shop("peppers", sold("each", 1.89, product="Red"), sold("each", 1.89, product="Yellow"), sold("3 ct", 3.99, product="Red"), unit="count", size=3)
+    assert len(data["ingredients"]["peppers"]["sizes"]) == 3
+
+
+def test_doubles_on_file_are_put_together_and_the_approved_one_stays():
+    data = shop("potatoes", sold("5 lb", 3.49, product="Russet"), unit="lb", size=5, need=2)
+    approve(data)
+    thing = data["ingredients"]["potatoes"]
+    first = thing["sizes"][0]
+    thing["sizes"].insert(0, {**first, "id": "other", "size": "5 lbs", "price": 3.99, "each": 3.99, "at": "2027-01-06", "history": [{"at": "2027-01-06", "price": 3.99}]})
+    assert products.catch_up(data) is True and products.catch_up(data) is False
+    assert [(size["id"], size["size"], size["each"], len(size["history"])) for size in thing["sizes"]] == [(first["id"], "5 lb", 3.99, 2)]
+    assert rules.changes(data["approvals"][WEEK]["list"], rules.shopping_list(data, WEEK)) == [] and line(data)["cost"] == 3.99
+
+
+@pytest.mark.parametrize(
+    ("unit", "package", "holds", "label", "expected"),
+    [
+        ("cup", "1 pint (2 cups)", 2, "Pint", 2),
+        ("cup", "1 pint (2 cups)", 2, "Quart", 4),
+        ("cup", "1 pint (2 cups)", 2, "half gallon", 8),
+        ("cup", "1 pint (2 cups)", 2, "8 oz", 1),
+        ("cup", "2 lb bag (about 4.5 cups)", 4.5, "1 lb", 2.25),
+        ("clove", "1 head (about 10 cloves)", 10, "3 x 1 head", 30),
+        ("clove", "1 head (about 10 cloves)", 10, "1 head", 10),
+    ],
+)
+def test_more_labels(unit, package, holds, label, expected):
+    size = {"size": label, "price": 3.0}
+    products.read_size({**item("x", unit, holds), "package": package}, size)
+    assert size["holds"] == pytest.approx(expected, abs=0.01)
