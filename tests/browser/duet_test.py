@@ -42,11 +42,11 @@ async def main():
             check("refused: "+label,not o and has.lower() in str(d).lower() and b==e,str(d)[:230])
         eid=[e for e in (await alex("config_entries/get"))["result"] if e["domain"]=="family_kitchen"][0]["entry_id"]
         tools=[t["name"] for t in (await rpc("tools/list"))["tools"]]
-        READ=["check_connection","get_plan","find_recipes","get_recipe","find_ingredients","get_shopping_list"]; WRITE=["add_recipe","correct_recipe","suggest_dinners","change_dinners","start_week","set_recipe_list","approve_list","shop_for_recipes","report_cart"]
+        READ=["check_connection","get_plan","find_recipes","get_recipe","find_ingredients","get_shopping_list","get_research_queue"]; WRITE=["add_recipe","correct_recipe","suggest_dinners","change_dinners","start_week","set_recipe_list","approve_list","shop_for_recipes","record_store_research","set_brand","report_cart"]
         check("switch is off to begin with: only reading",tools==READ,tools)
         o,d=await call("add_recipe",name="x",ingredients=[{"wording":"1 egg"}]); check("adding can't be called while it's off",not o,d[:90])
         r=await flow("/api/config/config_entries/options/flow",eid,{"meal_row":3,"ai_changes":True}); await asyncio.sleep(2)
-        L=(await rpc("tools/list"))["tools"]; check("switched on: fifteen tools, no more",[t["name"] for t in L]==READ+WRITE); check("none marked destructive, readers marked read-only",all(not t["annotations"]["destructiveHint"] and t["annotations"]["readOnlyHint"]==(t["name"] in READ) for t in L))
+        L=(await rpc("tools/list"))["tools"]; check("switched on: eighteen tools, no more",[t["name"] for t in L]==READ+WRITE); check("none marked destructive, readers marked read-only",all(not t["annotations"]["destructiveHint"] and t["annotations"]["readOnlyHint"]==(t["name"] in READ) for t in L))
         print("     tool text sent to the app: about",len(json.dumps(L))//4,"tokens")
         async def view(ws=alex,w=None):
             await ws(K+"subscribe",**({"week":w} if w else {})); await ws("get_config"); return ws.ev[-1]

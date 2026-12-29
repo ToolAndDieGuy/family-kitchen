@@ -9,10 +9,11 @@ from __future__ import annotations
 from datetime import date, timedelta
 import hashlib
 import json
-import math
 import re
 from typing import Any
 
+from . import products
+from .cart import asked
 from .quantity import check_wording, names as names_item, overlap, plain, unlisted, volume_ratios
 
 type Data = dict[str, Any]
@@ -51,15 +52,15 @@ def next_week(week: str) -> str:
     return (date.fromisoformat(week) + timedelta(days=7)).isoformat()
 
 
-def servings_to_make(meal: Data, recipe: Data | None) -> float | None:
-    """How many servings to cook. None when it can't be known."""
+def servings_to_make(meal: Data, recipe: Data | None, ours: float = OUR_SERVINGS) -> float | None:
+    """How many servings to cook. None when it can't be known. `ours` is what the family eats at one dinner."""
     if meal.get("servings"):
         return float(meal["servings"])
     if not recipe or not recipe.get("servings"):
         return None
     if recipe.get("batch") == SCALE:
-        return OUR_SERVINGS
-    return max(float(recipe["servings"]), OUR_SERVINGS)
+        return ours
+    return max(float(recipe["servings"]), ours)
 
 
 def split_choice(choice: str | None) -> tuple[str, str] | None:
@@ -211,6 +212,10 @@ def shopping_list(data: Data, week: str) -> Data:
     problems: list[Data] = []
     counted: list[Data] = []
 
+    ours = products.setting(data, "servings")
+    approval = data["approvals"].get(week)
+    frozen = {line["ingredient"]: line for line in approval["list"]["buy"]} if approval else {}
+
     meals = extra_meals(data) if week == EXTRA else sorted((m for m in data["meals"].values() if m["week"] == week), key=meal_order)
     for meal in meals:
         if not is_shopped(meal):
@@ -227,7 +232,7 @@ def shopping_list(data: Data, week: str) -> Data:
         if not recipe.get("lines"):
             problems.append({**where, "kind": "no_lines", "text": "The recipe has no ingredients listed."})
             continue
-        make = servings_to_make(meal, recipe) or 0
+        make = servings_to_make(meal, recipe, ours) or 0
         batches = make / recipe["servings"]
         counted.append({**where, "servings": make, "batches": round(batches, 4)})
         shares: dict[str, float] = {}
@@ -261,34 +266,31 @@ def shopping_list(data: Data, week: str) -> Data:
         item = ingredients[item_id]
         forms = blocks.get(item_id, [])
         need = round(sum(use["qty"] for use in uses), 2)
-        size = item.get("package_size")
-        if not item.get("unit") or not size or size <= 0:
-            problems.append({"kind": "no_size", "ingredient": item_id, "title": item["name"], "text": "The package size is missing, so packages can't be counted."})
-            continue
         have_it, on_hand = in_the_house(data, week, item)
         own, more = on_hand, sum(form["on_hand"] for form in forms)
         if more:
             on_hand = round((on_hand or 0) + more, 2)
-        packages, left = packages_for(need, on_hand, size)
-        lines.append(
-            {
-                **({"forms": [{"form": form["form"], "need": form["need"]} for form in forms], "own_on_hand": own} if forms else {}),
-                "ingredient": item_id,
-                "name": item["name"],
-                "category": item.get("category"),
-                "unit": item["unit"],
-                "need": need,
-                "on_hand": on_hand,
-                "have_it": have_it,
-                "staple": bool(item.get("staple")),
-                "package": item.get("package"),
-                "package_size": size,
-                "size_checked": bool(item.get("size_checked")),
-                "packages": packages,
-                "left": left,
-                "uses": [{**use, "qty": round(use["qty"], 2)} for use in uses],
-            }
-        )
+        bought = _as_approved(data, item, frozen.get(item_id), approval, need, on_hand) if item.get("unit") else None
+        if bought is None and item.get("unit"):
+            bought = products.buy(data, item, need, on_hand)
+        if bought is None:
+            problems.append({"kind": "no_size", "ingredient": item_id, "title": item["name"], "text": "The package size is missing, so packages can't be counted."})
+            continue
+        line = {
+            **({"forms": [{"form": form["form"], "need": form["need"]} for form in forms], "own_on_hand": own} if forms else {}),
+            "ingredient": item_id,
+            "name": item["name"],
+            "category": item.get("category"),
+            "unit": item["unit"],
+            "need": need,
+            "on_hand": on_hand,
+            "have_it": have_it,
+            "staple": bool(item.get("staple")),
+            **bought,
+            "uses": [{**use, "qty": round(use["qty"], 2)} for use in uses],
+        }
+        line["cost"], line["priced_at"] = products.cost_of(data, item, line)
+        lines.append(line)
     order = {name: index for index, name in enumerate(CATEGORIES)}
     lines.sort(key=lambda line: (order.get(line["category"], 99), line["name"].lower()))
 
@@ -303,23 +305,31 @@ def shopping_list(data: Data, week: str) -> Data:
     return result
 
 
+APPROVED = ("package", "package_size", "size_checked", "packages", "left", "brand", "why", "products")
+
+
+def _as_approved(data: Data, item: Data, line: Data | None, approval: Data | None, need: float, on_hand: float | None) -> Data | None:
+    """The packages someone approved, while the dinners still need the same.
+
+    New sizes and prices from the store mustn't undo an approval. A size or brand that a
+    person changes afterwards does.
+    """
+    if line is None or approval is None or abs(line["need"] - need) > 0.005 or (line["on_hand"] or 0) != (on_hand or 0):
+        return None
+    if max(item.get("edited_at") or "", (data.get("settings") or {}).get("edited_at") or "") > approval["at"]:
+        return None
+    return {key: line[key] for key in APPROVED if key in line}
+
+
 def said_forms(line: Data, amounts: bool = True) -> str:
     """What a block is for, such as "3 oz grated and 6 oz shredded"."""
     said = [f"{form['need']:g} {line['unit']} {form['form']}" if amounts else form["form"] for form in line["forms"] if form["form"] not in _WHOLE]
     return (" and " if amounts else " or ").join([", ".join(said[:-1]), said[-1]] if len(said) > 1 else said)
 
 
-def packages_for(need: float, on_hand: float | None, size: float) -> tuple[int, float]:
-    """Packages to buy, and how much is left over afterwards."""
-    have = on_hand or 0
-    # The tiny allowance keeps 3 × 0.1 from becoming one package too many.
-    packages = math.ceil(max(0.0, need - have) / size - 1e-9)
-    return packages, round(have + packages * size - need, 2)
-
-
 def fingerprint(result: Data) -> str:
     """A short code for exactly what would be bought, so an approval can't cover anything else."""
-    what = [(line["ingredient"], line["packages"], line["package_size"], line["package"]) for line in result["buy"]]
+    what = [(line["ingredient"], line["packages"], line["package_size"], asked(line) if line.get("products") else line["package"]) for line in result["buy"]]
     return hashlib.sha256(json.dumps(sorted(what)).encode()).hexdigest()[:12]
 
 
@@ -330,7 +340,9 @@ def changes(approved: Data, current: Data) -> list[str]:
     out = [f"{new[key]['name']} was added ({new[key]['packages']})" for key in new.keys() - old.keys()]
     out += [f"{old[key]['name']} is no longer needed" for key in old.keys() - new.keys()]
     for key in new.keys() & old.keys():
-        if new[key]["packages"] != old[key]["packages"]:
+        if (new[key].get("products") or old[key].get("products")) and asked(new[key]) != asked(old[key]):
+            out.append(f"{new[key]['name']}: {asked(old[key])} approved, now {asked(new[key])}")
+        elif new[key]["packages"] != old[key]["packages"]:
             out.append(f"{new[key]['name']}: {old[key]['packages']} approved, now {new[key]['packages']}")
         elif new[key]["package"] != old[key]["package"] or new[key]["package_size"] != old[key]["package_size"]:
             out.append(f"{new[key]['name']}: package size changed")
@@ -425,6 +437,26 @@ def rows(data: Data, recipe: Data) -> Data:
     return {"rows": out, "loose": sorted(left)}
 
 
+def date_of(meal: Data) -> str:
+    """The date a dinner is planned for."""
+    return (date.fromisoformat(meal["week"]) + timedelta(days=DAYS.index(meal["day"]))).isoformat()
+
+
+def dinners_on(data: Data, day: str) -> list[Data]:
+    """The picked dinners for a date, in the order they're shown."""
+    return [
+        meal
+        for meal in sorted(data["meals"].values(), key=meal_order)
+        if meal["slot"] == CONFIRMED and not meal.get("moved_to") and meal["day"] in DAYS and date_of(meal) == day
+    ]
+
+
+def name_of(data: Data, meal: Data) -> str:
+    """What a dinner is called: the recipe's own name, since the plan's title can carry planning notes."""
+    recipe = data["recipes"].get(meal.get("recipe") or "")
+    return recipe["name"] if recipe else meal["title"]
+
+
 def dinners_by_day(data: Data, first_week: str) -> dict[str, Data]:
     """What is for dinner on each date from this week on: {date: {title, servings, about}}.
 
@@ -435,11 +467,10 @@ def dinners_by_day(data: Data, first_week: str) -> dict[str, Data]:
     for meal in sorted(data["meals"].values(), key=meal_order):
         if meal["slot"] != CONFIRMED or meal["week"] < first_week or meal.get("moved_to") or meal["day"] not in DAYS:
             continue
-        day = (date.fromisoformat(meal["week"]) + timedelta(days=DAYS.index(meal["day"]))).isoformat()
+        day = date_of(meal)
         recipe = data["recipes"].get(meal.get("recipe") or "")
-        # The recipe's own name: the plan's title can carry planning notes such as "(new, To try)".
-        title = recipe["name"] if recipe else meal["title"]
-        makes = servings_to_make(meal, recipe) if recipe else None
+        title = name_of(data, meal)
+        makes = servings_to_make(meal, recipe, products.setting(data, "servings")) if recipe else None
         about = recipe.get("total_time") if recipe else None
         if day in out:
             out[day]["title"] += f" + {title}"
@@ -532,3 +563,82 @@ def start_week(data: Data, week: str, new_id: Any) -> list[str]:
         item["on_hand"] = None
     data["shopping_week"] = week
     return moved
+
+
+# What it costs
+
+
+def recipe_cost(data: Data, recipe: Data | None, batches: float = 1, picks: list[str] | None = None) -> Data | None:
+    """What the food in a recipe costs, by the amounts it uses rather than the packages: {total, unpriced, known}.
+
+    Known means nearly everything has a price, so the total can stand on its own. Something always kept in the house only counts once its price is known. None without any price.
+    """
+    if not recipe or not recipe.get("lines"):
+        return None
+    shares = {f"{group['group']}: {option['name']}": option["share"] or 0 for group in choices(recipe, picks) for option in group["options"]}
+    total, priced, unpriced = 0.0, 0, []
+    for line in recipe["lines"]:
+        item = data["ingredients"].get(line.get("ingredient") or "")
+        share = shares.get(": ".join(split_choice(line.get("choice")) or ()), 1) if line.get("choice") else 1
+        if item is None or not share or line.get("qty") is None:
+            continue
+        qty = line["qty"] * batches * share
+        if (each := products.unit_price(data, item, qty)) is not None:
+            total += each * qty
+            priced += 1
+        elif not item.get("staple"):
+            unpriced.append(item["name"])
+    return {"total": round(total, 2), "unpriced": sorted(set(unpriced)), "known": len(unpriced) * 4 <= priced} if priced else None
+
+
+def batches_of(data: Data, meal: Data) -> float | None:
+    """How many times the recipe is made for this dinner."""
+    recipe = data["recipes"].get(meal.get("recipe") or "")
+    make = servings_to_make(meal, recipe, products.setting(data, "servings"))
+    return round(make / recipe["servings"], 4) if recipe and recipe.get("servings") and make else None
+
+
+# Halving a small recipe leaves too little for a dinner.
+WORTH_HALVING = 5
+
+
+def batch_choices(recipe: Data, ours: float) -> list[Data]:
+    """How much of a recipe there is to choose from, least first: [{name, servings, makes}]. No servings means its usual amount."""
+    serves = recipe["servings"]
+    usual = servings_to_make({"servings": None}, recipe, ours)
+    out = [{"name": "Whole" if usual == serves else "Enough for us", "servings": None, "makes": usual}, {"name": "Double", "servings": max(serves, ours) * 2, "makes": max(serves, ours) * 2}]
+    if serves >= WORTH_HALVING:
+        out.append({"name": "Half", "servings": serves / 2, "makes": serves / 2})
+    if usual != serves and serves >= ours:
+        out.append({"name": "Whole", "servings": serves, "makes": serves})
+    return sorted(out, key=lambda choice: choice["makes"])
+
+
+def list_total(data: Data, week: str) -> float:
+    """What the week's list comes to, as far as prices are known."""
+    return round(sum(line["cost"] or 0 for line in shopping_list(data, week)["buy"]), 2)
+
+
+def with_changes(data: Data, change: Any) -> Data:
+    """A copy of the dinners to try something out on. Recipes and ingredients are shared and must be left alone."""
+    trial = {**data, "meals": {key: dict(meal) for key, meal in data["meals"].items()}}
+    change(trial)
+    return trial
+
+
+def thaw(data: Data, meal: Data) -> list[Data]:
+    """The meat for a dinner that comes out of the freezer: what is always kept in the house, or was marked as there."""
+    recipe = data["recipes"].get(meal.get("recipe") or "")
+    batches = batches_of(data, meal)
+    if not recipe or not batches:
+        return []
+    shares = {f"{group['group']}: {option['name']}": option["share"] or 0 for group in choices(recipe, meal.get("picks")) for option in group["options"]}
+    out: dict[str, Data] = {}
+    for line in recipe["lines"]:
+        item = data["ingredients"].get(line.get("ingredient") or "")
+        share = shares.get(": ".join(split_choice(line.get("choice")) or ()), 1) if line.get("choice") else 1
+        if item is None or not share or item.get("category") != "Meat" or not (item.get("staple") or item.get("have_it")):
+            continue
+        entry = out.setdefault(item["id"], {"name": item["name"], "amount": 0.0, "unit": item["unit"]})
+        entry["amount"] = round(entry["amount"] + (line.get("qty") or 0) * batches * share, 2)
+    return list(out.values())

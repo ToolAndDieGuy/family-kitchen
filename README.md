@@ -5,6 +5,11 @@ alongside any dashboard, Family Hub included, and needs no other service.
 
 - **Dinners**: up to three options a day by effort. Tap one to pick it, swap it, move it to next week, or mark it
   cooked and rate it.
+- **Prices**: what the week comes to as you plan it, what each recipe costs, and the cheapest packages that cover the list. Prices are
+  looked up by an AI app or typed in, and each keeps its date.
+- **Brands**: one usual brand, and another for any ingredient you choose.
+- **Half, Whole or Double**, and a leftovers night when a dinner makes enough for two.
+- **Cook it**: one step at a time in large type, with that step's ingredients standing out.
 - **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
   see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
 - **Extra shopping**: a separate list for recipes outside the week's plan, with its own approval. Leave a recipe's servings
@@ -23,6 +28,26 @@ alongside any dashboard, Family Hub included, and needs no other service.
 - An ingredient in the recipe's own list that no shopping line covers is pointed out, on the recipe and before you shop.
 - A dinner moved to next week is never bought twice.
 - A cheese that dinners need in several forms (grated and shredded) is bought as one block.
+
+## In Home Assistant
+
+| Entity | What it says |
+|---|---|
+| Dinner tonight, Dinner tomorrow | The dinner, with its photo. Attributes: each dinner with its ID, time, servings and rating, what has to thaw, and when to start |
+| Start dinner by | A time, from the recipe's own time and your dinner time |
+| Groceries this week | What the list costs, and how many things have no price or an old one |
+| Prices to look up, Brands to choose | How many ingredients are waiting |
+| Groceries (to-do) | The week's list, to read |
+| Dinners (calendar) | Every picked dinner, at dinner time |
+| Activity (event) | Dinner picked, dinner cooked, list approved, cart reported, prices recorded, week started |
+
+What has to thaw is every *Meat* ingredient that is always kept or already in the house.
+
+Two actions: `family_kitchen.mark_cooked` (with an optional rating) and `family_kitchen.carry_over`. Without a dinner's ID they apply to
+everything picked for that day. [`examples/dinner_reminders.yaml`](examples/dinner_reminders.yaml) has quiet phone messages built on them: did we
+cook it and how was it, what to take out of the freezer, and when to start.
+
+The dinner time, the usual brand, how much you eat and how long a price is good for are under the gear in the app.
 
 ## Show dinners on the family calendar
 
@@ -43,11 +68,13 @@ Kitchen → Configure** and it can also:
   and says what doesn't add up.
 - **Correct a recipe.** You see what changed and can undo it.
 - **Suggest dinners**, up to three options a day. Dinners you picked are left alone.
-- **Report the store cart.** It passes on the products, sizes and counts from the store's page. Home Assistant works out
+- **Look up sizes and prices.** It's told what to look up, the most useful first and new ingredients ahead of old ones, and saves what the store's pages say. Home Assistant converts
+  the sizes, dates them and chooses the packages. A price is looked up again after 30 days.
+- **Report the store cart.** It passes on the products, sizes, prices and counts from the store's page. Home Assistant works out
   what is short, missing, too much or replaced, and shows it on the Groceries page.
 
-When someone in the family tells it to, it can also **pick, move and settle dinners**, **start a week**, **make a recipe a Favorite**
-and **approve a list**. It has to say who asked and what they said, which is kept at the bottom of the Dinners page and shown with the
+When someone in the family tells it to, it can also **pick, move and settle dinners**, **start a week**, **make a recipe a Favorite**,
+**change a brand** and **approve a list**. It has to say who asked and what they said, which is kept at the bottom of the Dinners page and shown with the
 approval. Home Assistant can't check that someone really said it, so look there if something surprises you. An approval covers only the
 exact list the app was given: if the list changes, it has to be approved again.
 
@@ -115,5 +142,5 @@ read, and its attributes show the user, which should be Claude.
 
 ## Develop
 
-`python -m pytest tests/test_rules.py` checks the shopping rules. `tests/live_test.py` runs an end-to-end check against a fresh, throwaway Home Assistant. It creates users, so never
-point it at a real house.
+`python -m pytest tests` checks the rules: shopping, prices, brands and scaling. `tests/e2e` starts a throwaway Home Assistant with a small made-up kitchen and
+checks the pages, the AI tools, the entities and the reminders. See [tests/e2e/README.md](tests/e2e/README.md). Never point either at a real house.

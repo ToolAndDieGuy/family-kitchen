@@ -265,3 +265,71 @@ def suggest(text: str, ingredients: list[dict]) -> dict:
     name = re.sub(r"^\W*(?:dash|dashes|pinch|pinches|splash|drops?)\s+(?:of\s+)?", "", name, flags=re.I)
     name = re.split(r",|\bto taste\b", name)[0].strip(" .-–*")
     return {"ingredient": None, "name": name[:1].upper() + name[1:], "qty": high, "unit": unit or "count"}
+
+
+def minutes(text: str | None) -> int | None:
+    """How long a recipe takes, from its own words: “1 hr (20 min prep)” is 60."""
+    if not text:
+        return None
+    lead, _, rest = text.partition("(")
+
+    def read(part: str) -> int:
+        total = 0.0
+        for amount, _, kind in re.findall(rf"({_NUM})(\s*(?:-|–|to)\s*{_NUM})?[\s-]*(hours?|hrs?|h|minutes?|mins?|m)\b", part, re.I):
+            total += number(amount) * (60 if kind.lower().startswith("h") else 1)
+        return round(total)
+
+    found = read(lead) or read(rest)
+    # “30 min (10 min prep, 20 min cook, plus 30 min simmer)” takes an hour.
+    if found and (more := re.search(r"\bplus\b(.*)", rest, re.I)):
+        found += read(more[1])
+    return found or None
+
+
+_NICE = [(0, ""), (1 / 8, "⅛"), (1 / 6, "⅙"), (1 / 4, "¼"), (1 / 3, "⅓"), (3 / 8, "⅜"), (1 / 2, "½"), (5 / 8, "⅝"), (2 / 3, "⅔"), (3 / 4, "¾"), (5 / 6, "⅚"), (7 / 8, "⅞"), (1, "")]
+
+
+def nice(value: float) -> str:
+    """A number the way a recipe writes it: 1½, ⅓, 12."""
+    whole = int(value + 1e-9)
+    part, sign = min(_NICE, key=lambda pair: abs(value - whole - pair[0]))
+    if abs(value - whole - part) > 0.02 and value < 20:
+        return plain(value)
+    whole += part == 1
+    return f"{whole or ''}{sign}" or "0"
+
+
+def rescale(text: str, by: float) -> str | None:
+    """The wording of an ingredient for more or less of the recipe. None when it names no amount.
+
+    The amount it opens with changes, and so does the same amount said another way: “1 cup (about
+    4 oz)”, “2 tbsp plus 1 tsp”. The size of each one doesn't: “2 (8 oz) blocks”, “4 steaks, 1 inch thick”.
+    """
+    if text.startswith("# "):
+        return None
+    first = re.match(rf"\s*(?:about\s+)?(?:({_NUM})|({'|'.join(_WORDS)})\b)", text, re.I)
+    if not first:
+        return None
+    numbers = list(_AMOUNT.finditer(text))
+    out, at = [], 0
+    if first[2]:
+        out.append(text[: first.start(2)] + nice(_WORDS[first[2].lower()] * by))
+        at = first.end(2)
+        measured = True  # “half cup”: what follows goes by the same rules
+    else:
+        measured = bool(numbers) and _ALIASES.get((numbers[0]["unit"] or "").lower(), "") in {*VOLUME, *WEIGHT}
+    for index, match in enumerate(numbers):
+        if match.start() < at:
+            continue
+        unit = _ALIASES.get((match["unit"] or "").lower(), "")
+        before = text[: match.start()]
+        opens = index == 0 and not first[2]
+        again = measured and unit in {*VOLUME, *WEIGHT} and re.search(r"(?:\(\s*(?:about\s+|or\s+)?|\bplus\s+|\+\s*|/\s*|\bor\s+|\babout\s+)$", before, re.I)
+        if not opens and not again:
+            continue
+        said = nice(number(match["a"]) * by)
+        if match["b"]:
+            said += f"{text[match.end('a') : match.start('b')]}{nice(number(match['b']) * by)}"
+        out.append(text[at : match.start()] + said)
+        at = match.end("b") if match["b"] else match.end("a")
+    return "".join(out) + text[at:] if out else None

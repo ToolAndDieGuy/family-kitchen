@@ -1,0 +1,167 @@
+# Dinner reminders for phones, on top of Family Kitchen's entities and actions.
+#
+# One script and four automations. Change the two phone names in the script, then paste each part into a new
+# script or automation (three-dot menu, Edit in YAML). Times are easy to change afterwards in the normal editor.
+#
+#   Tell our phones            every message goes through here, so phones are named in one place
+#   Did we cook it?            8 PM: asks about tonight's dinner
+#   Answers from the phones    marks it cooked, moves it to next week, or saves the rating
+#   Take it out to thaw        7 PM: meat for tomorrow that comes out of the freezer, and an early start
+#   Time to start cooking      10 minutes before the recipe has to be started
+#
+# The messages arrive quietly: no sound, so nobody small wakes up.
+
+script:
+  dinners_tell_phones:
+    alias: "Dinners: tell our phones"
+    description: "Sends one quiet message to both phones. With only a tag, it takes that message away again."
+    mode: queued
+    max: 20
+    fields:
+      title: {description: "Heading", selector: {text: }}
+      message: {description: "Text", selector: {text: }}
+      tag: {description: "A new message with the same tag replaces the old one", required: true, selector: {text: }}
+      actions: {description: "Up to three buttons", selector: {object: }}
+    sequence:
+      - variables:
+          what: "{{ message | default('clear_notification', true) }}"
+          details: >-
+            {{ {'tag': tag, 'channel': 'Dinners', 'importance': 'low', 'clickAction': '/family_kitchen/dinners', 'url': '/family_kitchen/dinners',
+                'push': {'sound': 'none', 'interruption-level': 'passive'}, 'actions': actions | default([], true)} }}
+      - action: notify.mobile_app_first_phone
+        continue_on_error: true
+        data:
+          title: "{{ title | default('', true) }}"
+          message: "{{ what }}"
+          data: "{{ details }}"
+      - action: notify.mobile_app_second_phone
+        continue_on_error: true
+        data:
+          title: "{{ title | default('', true) }}"
+          message: "{{ what }}"
+          data: "{{ details }}"
+
+automation:
+  - id: dinners_did_we_cook_it
+    alias: "Dinners: did we cook it?"
+    description: "Asks about tonight's dinner in the evening. A leftovers night, or one that's already marked, isn't asked about."
+    mode: single
+    triggers:
+      - trigger: time
+        at: "20:00:00"
+    conditions: []
+    actions:
+      - repeat:
+          for_each: "{{ state_attr('sensor.family_kitchen_dinner_tonight', 'dinners') | default([], true) | rejectattr('cooked') | rejectattr('leftovers') | list }}"
+          sequence:
+            - action: script.dinners_tell_phones
+              data:
+                title: "Did you cook it?"
+                message: "{{ repeat.item.title }}"
+                tag: "dinner_{{ repeat.item.id }}"
+                actions:
+                  - action: "DINNER_COOKED|{{ repeat.item.id }}"
+                    title: "Yes"
+                  - action: "DINNER_NEXTWEEK|{{ repeat.item.id }}"
+                    title: "Move to next week"
+                  - action: "DINNER_NO|{{ repeat.item.id }}"
+                    title: "No"
+
+  - id: dinners_answers
+    alias: "Dinners: answers from the phones"
+    description: "What the buttons on the dinner messages do."
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+    conditions:
+      - condition: template
+        value_template: "{{ (trigger.event.data.action | default('', true)).startswith('DINNER_') }}"
+    actions:
+      - variables:
+          parts: "{{ trigger.event.data.action.split('|') }}"
+          dinner: "{{ parts[1] }}"
+      - choose:
+          - conditions: "{{ parts[0] == 'DINNER_COOKED' }}"
+            sequence:
+              - action: family_kitchen.mark_cooked
+                data:
+                  dinner: "{{ dinner }}"
+              - action: script.dinners_tell_phones
+                data:
+                  title: "How was it?"
+                  message: "It helps choose what comes back."
+                  tag: "dinner_{{ dinner }}"
+                  actions:
+                    - action: "DINNER_RATE|{{ dinner }}|Make again"
+                      title: "Make again"
+                    - action: "DINNER_RATE|{{ dinner }}|Fine"
+                      title: "Fine"
+                    - action: "DINNER_RATE|{{ dinner }}|Skip it"
+                      title: "Skip it"
+          - conditions: "{{ parts[0] == 'DINNER_RATE' }}"
+            sequence:
+              - action: family_kitchen.mark_cooked
+                data:
+                  dinner: "{{ dinner }}"
+                  rating: "{{ parts[2] }}"
+              - action: script.dinners_tell_phones
+                data:
+                  tag: "dinner_{{ dinner }}"
+          - conditions: "{{ parts[0] == 'DINNER_NEXTWEEK' }}"
+            sequence:
+              - action: family_kitchen.carry_over
+                data:
+                  dinner: "{{ dinner }}"
+              - action: script.dinners_tell_phones
+                data:
+                  tag: "dinner_{{ dinner }}"
+        default:
+          - action: script.dinners_tell_phones
+            data:
+              tag: "dinner_{{ dinner }}"
+
+  - id: dinners_thaw
+    alias: "Dinners: take it out to thaw"
+    description: "The evening before: meat that comes out of the freezer, and a warning when tomorrow's dinner has to be started before 3 PM."
+    mode: single
+    triggers:
+      - trigger: time
+        at: "19:00:00"
+    conditions: []
+    actions:
+      - variables:
+          dinner: "{{ states('sensor.family_kitchen_dinner_tomorrow') }}"
+          thaw: "{{ state_attr('sensor.family_kitchen_dinner_tomorrow', 'thaw') | default([], true) }}"
+          start: "{{ state_attr('sensor.family_kitchen_dinner_tomorrow', 'start_by') | default('', true) | string }}"
+          early: "{{ start != '' and as_datetime(start) < today_at('15:00') + timedelta(days=1) }}"
+      - condition: template
+        value_template: "{{ thaw | count > 0 or early }}"
+      - action: script.dinners_tell_phones
+        data:
+          title: "Tomorrow: {{ dinner }}"
+          message: >-
+            {{ [('Take out: ' ~ thaw | join('; ') ~ '.') if thaw | count > 0 else '',
+                ('Start it by ' ~ as_datetime(start).strftime('%-I:%M %p') ~ '.') if early else ''] | select | join(' ') }}
+          tag: "dinner_tomorrow"
+
+  - id: dinners_start
+    alias: "Dinners: time to start cooking"
+    description: "Ten minutes before the recipe has to be started to eat at dinner time. The dinner time is in Family Kitchen's own settings."
+    mode: single
+    triggers:
+      - trigger: time
+        at:
+          entity_id: sensor.family_kitchen_start_dinner_by
+          offset: "-00:10:00"
+    conditions:
+      - condition: time
+        after: "07:00:00"
+        before: "21:00:00"
+    actions:
+      - action: script.dinners_tell_phones
+        data:
+          title: "Start dinner by {{ as_datetime(states('sensor.family_kitchen_start_dinner_by')).astimezone().strftime('%-I:%M %p') }}"
+          message: "{{ states('sensor.family_kitchen_dinner_tonight') }}"
+          tag: "dinner_start"

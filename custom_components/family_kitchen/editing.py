@@ -17,7 +17,7 @@ import uuid
 from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
-from . import photos, quantity, rules
+from . import photos, products, quantity, rules
 from .store import Kitchen, KitchenError
 
 type Data = dict[str, Any]
@@ -96,15 +96,15 @@ class Editor:
     # Dinners
 
     @callback
-    def place(self, meal_id: str | None, week: str, day: str) -> Data:
+    def place(self, meal_id: str | None, week: str, day: str, leftovers_of: str | None = None) -> Data:
         """Put a dinner on a day, or a leftovers night when there is no dinner. Hands out a ticket for undoing it."""
         meals = self.data["meals"]
         before = copy.deepcopy(meals)
         if meal_id is None:
-            title = "Leftovers"
             if any(meal["week"] == week and meal["day"] == day and meal["slot"] == rules.CONFIRMED and meal["type"] == rules.LEFTOVERS for meal in meals.values()):
                 raise KitchenError(f"{rules.LONG_DAYS[day]} is a leftovers night already.")
-            self.kitchen.add_meal(week, day, None)
+            key = self.kitchen.add_meal(week, day, None, leftovers_of)
+            title = meals[key]["title"]
             moved = [old for key, old in before.items() if key not in meals or meals[key]["slot"] != old["slot"]]
             said = [f"{old['title']} went back to the ideas." for old in moved if old["type"] != rules.LEFTOVERS]
         else:
@@ -125,6 +125,8 @@ class Editor:
         self.kitchen.undo[ticket] = {"meals": changed}
         self._forget_old_tickets()
         self.kitchen.changed()
+        if meal_id is not None and not picked:
+            self.kitchen.tell("dinner_picked", {"dinner": title, "week": week, "day": day})
         return {"undo": ticket, "said": " ".join([f"{title} is on {rules.LONG_DAYS[day]}.", *said])}
 
     def _undo_place(self, ticket: str, changed: Data) -> None:
@@ -383,13 +385,27 @@ class Editor:
     def pantry(self) -> list[Data]:
         """Every ingredient in full, with the recipes that use it."""
         used: dict[str, list[Data]] = {}
+        today = self.kitchen.today()
         for recipe in self.data["recipes"].values():
             for key in {line.get("ingredient") for line in recipe["lines"]}:
                 used.setdefault(key or "", []).append({"id": recipe["id"], "name": recipe["name"]})
         return [
-            {**item, "used": sorted(used.get(item["id"], []), key=lambda row: row["name"].lower())}
+            {
+                **item, "used": sorted(used.get(item["id"], []), key=lambda row: row["name"].lower()), "buys": products.brand_of(self.data, item),
+                "brands": products.brands(item), "why": products.why_research(self.data, item, today), **self._priced(item, today),
+            }
             for item in sorted(self.data["ingredients"].values(), key=lambda item: item["name"].lower())
         ]
+
+    def _priced(self, item: Data, today: str) -> Data:
+        """The price of the package that's bought for a small need, and how old it is."""
+        options = [size for size in products.on_sale_here(self.data, item) if size.get("each") is not None]
+        if options:
+            size = min(options, key=lambda size: size["each"])
+            return {"costs": size["each"], "costs_for": size["size"], "costs_at": size["at"], "costs_old": products.is_stale(self.data, size["at"], today)}
+        if item.get("price") is not None:
+            return {"costs": item["price"], "costs_for": item.get("package"), "costs_at": item.get("price_at"), "costs_old": products.is_stale(self.data, item.get("price_at"), today)}
+        return {"costs": None, "costs_for": None, "costs_at": None, "costs_old": False}
 
     @callback
     def edit_ingredient(self, ingredient_id: str, changes: Data) -> None:
@@ -405,7 +421,9 @@ class Editor:
                 if other["id"] != ingredient_id and other["name"].lower() == name.lower():
                     raise KitchenError(f"{other['name']} is already there.")
             changes["name"] = name
-        for key in ("keeps", "price", "notes"):
+        if changes.get("price") is not None:
+            self._positive(changes["price"], "The price")
+        for key in ("keeps", "notes"):
             if isinstance(changes.get(key), str):
                 changes[key] = _tidy(changes[key])
         unit = changes.pop("unit", None)
@@ -434,6 +452,10 @@ class Editor:
         for key in ("package_size", "on_hand"):
             if item.get(key) is not None:
                 item[key] = round(item[key] * by, 4)
+        for size in item.get("sizes") or []:
+            if size.get("holds"):
+                size["holds"] = round(size["holds"] * by, 4)
+        item["edited_at"] = dt_util.utcnow().isoformat()
         # These hold amounts in the old unit. The size on the ingredient itself has been turned.
         self.data["sizes"].pop(item["id"], None)
         if said := self.data["extra"]["house"].get(item["id"]):

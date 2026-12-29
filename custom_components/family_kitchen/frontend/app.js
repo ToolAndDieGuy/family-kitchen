@@ -4,16 +4,17 @@
  * edited in place: every field saves when you leave it, and each change can be
  * taken back from the message that follows it.
  */
-import { AISLES, DAYS, DinnersCard, EFFORTS, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, esc, link, num, shortDate } from "./family-kitchen.js";
+import { AISLES, DAYS, DinnersCard, EFFORTS, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, dollars, esc, link, num, shortDate } from "./family-kitchen.js";
 
 const BASE = "/family_kitchen";
 const TABS = [["dinners", "Dinners"], ["groceries", "Groceries"], ["recipes", "Recipes"], ["ingredients", "Ingredients"]];
 const MEALS = ["Dinner", "Breakfast", "Lunch", "Snack", "Drink"];
 const PROTEINS = ["Beef", "Chicken", "Pork", "Venison", "Fish", "Dairy", "Vegetarian"];
 const KEEPS = ["About a week", "A few weeks", "Months"];
-const BATCHES = [["Whole recipe", "The whole recipe"], ["Scale to us", "Just enough for us (2.5)"]];
+const BATCHES = [["Whole recipe", "The whole recipe"], ["Scale to us", "Just enough for us"]];
 const NUTRITION = [["calories", "Calories"], ["protein", "Protein, g"], ["carbs", "Carbs, g"], ["fat", "Fat, g"]];
-const LABELS = { tier: "List", meal_types: "Meal", effort: "Effort", protein: "Main ingredient", servings: "Serves", total_time: "Time", batch: "When shopping, buy", source: "From", source_link: "Link", pairs_with: "Goes well with", name: "Name", steps: "Steps", notes: "Notes", about: "Description", nutrition: "Per serving" };
+const LABELS = { tier: "List", meal_types: "Meal", effort: "Effort", protein: "Main ingredient", servings: "Serves", total_time: "Time", cost: "Food costs", batch: "When shopping, buy", source: "From", source_link: "Link", pairs_with: "Goes well with", name: "Name", steps: "Steps", notes: "Notes", about: "Description", nutrition: "Per serving" };
+const WAITING = { price: "No price", old: "Old price", brand: "Brand to choose" };
 const HUES = { Favorites: 145, "To try": 45, Bulk: 215, Low: 145, Medium: 45, High: 5, Beef: 5, Chicken: 40, Pork: 335, Venison: 25, Fish: 200, Vegetarian: 125, Dairy: 260 };
 const hue = (v) => HUES[v] ?? [...String(v)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const blank = (r) => `<i style="background:hsl(${hue(r.protein && r.protein !== "None" ? r.protein : (r.meal_types || [])[0] || "")} 40% 50% / .18)"></i>`;
@@ -137,10 +138,13 @@ details.rest summary { display: none; }
 .shade { display: none; }
 .ingt { min-width: 1120px; }
 .scrollx { overflow-x: auto; }
+.gear { margin-left: auto; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 8px; } .gear svg { width: 24px; height: 24px; fill: var(--soft); }
+.old { color: var(--warn); }
+.slim { display: none; }
 
 @media (max-width: 1000px) { .rec { grid-template-columns: minmax(0, 1fr); } .rec > aside { order: 2; } .rec > .body { order: 3; } .cover { max-width: 560px; } }
 @media (max-width: 760px) {
-  .bar b { display: none; }
+  .bar b, .gear { display: none; } .slim { display: inline-block; }
   .tabs { flex: 1; overflow-x: auto; scrollbar-width: none; } .tabs a { padding: 0 8px; font-size: 15px; } .bar { padding-left: 4px; padding-right: 4px; gap: 0; }
   .in { padding: 14px 14px 110px; } details.rest summary { display: flex; }
   .ingt td:first-child, .ingt th:first-child { position: sticky; left: -14px; background: var(--primary-background-color); z-index: 2; max-width: 170px; } .ingt th:first-child { z-index: 4; }
@@ -173,7 +177,7 @@ class FamilyKitchenPanel extends KitchenCard {
     this.shade = this.shadowRoot.querySelector(".shade");
     this.find = ""; this.finding = ""; this.sel = new Set();
     this.filter = { tier: [], meal_types: [], effort: [], protein: [], look: false };
-    this.aisle = [];
+    this.aisle = []; this.waiting = null;
     this.look = remember("view") || "table";
     this.sort = remember("sort") || ["name", 1];
     this.isort = ["name", 1];
@@ -209,7 +213,7 @@ class FamilyKitchenPanel extends KitchenCard {
     const v = this.shadowRoot.getElementById("view");
     if (!v) {
       this._narrow = this._small();
-      this.page.innerHTML = `<div class="bar"><button class="menu" data-do="sidebar" aria-label="Open the Home Assistant menu"><svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/></svg></button><b>Family Kitchen</b><nav class="tabs"></nav></div><main id="view" tabindex="-1"></main>`;
+      this.page.innerHTML = `<div class="bar"><button class="menu" data-do="sidebar" aria-label="Open the Home Assistant menu"><svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/></svg></button><b>Family Kitchen</b><nav class="tabs"></nav><button class="gear" data-do="settings" aria-label="Kitchen settings"><svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7m7.43-2.53c.04-.32.07-.64.07-.97s-.03-.66-.07-1l2.11-1.63c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.31-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.37-2.65A.5.5 0 0 0 14 2h-4a.5.5 0 0 0-.5.42l-.37 2.65c-.63.25-1.17.59-1.69.98l-2.49-1c-.22-.09-.49 0-.61.22l-2 3.46a.49.49 0 0 0 .12.64L4.57 11c-.04.34-.07.67-.07 1s.03.65.07.97l-2.11 1.66a.49.49 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1.01c.52.4 1.06.74 1.69.99l.37 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.37-2.65c.63-.26 1.17-.59 1.69-.99l2.49 1.01c.22.08.49 0 .61-.22l2-3.46a.49.49 0 0 0-.12-.64z"/></svg></button></div><main id="view" tabindex="-1"></main>`;
       this._menu();
       moved = true;
     }
@@ -231,6 +235,34 @@ class FamilyKitchenPanel extends KitchenCard {
     card.className = "card"; card.dataset.which = which;
     view.replaceChildren(card);
     card.hass = this._hass;
+  }
+  /* What the whole kitchen goes by. */
+  do_settings() {
+    this.form = null;
+    this.show(() => {
+      const s = this.view.settings, set = (k, label, about, extra) => `<label><span>${label}<span class="sub">${about}</span></span><input class="field" data-set="setting" data-k="${k}" value="${esc(s[k])}" ${extra}></label>`;
+      const number = 'type="number" inputmode="decimal" min="0" step="any"';
+      return `<div class="sheet"><header><h1 id="dt">Kitchen settings</h1><button class="btn small" data-do="close">Close</button></header><div class="sets">
+        ${set("brand", "Usual brand", "Bought for everything that has no brand of its own", 'maxlength="60"')}${set("servings", "How much you eat", "Servings at one dinner, for all of you together", number)}
+        ${set("dinner_time", "Dinner time", "For the reminder to start cooking", 'type="time"')}${set("stale_days", "Prices are good for", "Days, before Duet looks them up again", 'type="number" inputmode="numeric" min="1" max="365" step="1"')}</div>
+        ${this.view.admin ? `<h2>Prices Duet wrote down earlier</h2><p class="sub">Load meijer-research.csv or brand-choices.csv, if Duet kept one before it could save prices here.</p><button class="btn small" style="margin-top:10px" data-do="pricefile">Load Duet's file</button><input type="file" accept=".csv,text/csv,text/plain" hidden data-prices>` : ""}</div>`;
+    });
+  }
+  async set_setting({ k }, value, el) {
+    if (!value) { el.value = this.view.settings[k]; return; }
+    const { ok } = await this.call("settings", { changes: { [k]: k === "servings" ? Number(value) : k === "stale_days" ? Math.round(Number(value)) : value } });
+    if (ok) this.toast("Saved."); else el.value = this.view.settings[k];
+  }
+  do_pricefile() { this.dialog.querySelector("[data-prices]").click(); }
+  async _prices(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const text = await file.text();
+    input.value = "";
+    const { ok, result } = await this.call("load_research", { text });
+    if (!ok) return;
+    const left = [...result.skipped, ...result.unread.map((x) => `The size of ${x} couldn't be read`)];
+    this.show(() => `<div class="sheet"><header><h1 id="dt">${count(result.rows, result.kind === "brands" ? "brand choice" : "price")} loaded</h1><button class="btn small" data-do="close">Close</button></header>${left.length ? `<p>These need a look:</p><ul>${left.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p>Everything in the file was read.</p>`}</div>`);
   }
   do_sidebar() { this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true })); }
   do_go(_, el) { const view = this.shadowRoot.getElementById("view"); if (!this.rid) (this._at ||= {})[this.tab] = view.scrollTop; go(el.getAttribute("href")); }
@@ -263,6 +295,7 @@ class FamilyKitchenPanel extends KitchenCard {
   _change(e) {
     const el = e.target;
     if (el.dataset.pick !== undefined) this._tick(el);
+    else if (el.matches("[data-prices]")) this._prices(el);
     else super._change(e);
   }
   _input(e) {
@@ -407,7 +440,7 @@ class FamilyKitchenPanel extends KitchenCard {
     const fits = (r) => ["tier", "effort", "protein"].every((k) => !f[k].length || f[k].includes(r[k])) && (!f.meal_types.length || f.meal_types.some((m) => (r.meal_types || []).includes(m))) && (!f.look || this._needs(r))
       && words.every((w) => `${r.name} ${r.protein || ""} ${(r.meal_types || []).join(" ")} ${r.items.join(" ")}`.toLowerCase().includes(w));
     const [by, way] = this.sort, order = { tier: TIERS, effort: EFFORTS };
-    const value = (r) => (by === "cooked" ? r.history?.cooked || 0 : by === "total_time" ? minutes(r.total_time) : by === "servings" ? r.servings || 0 : order[by] ? (order[by].indexOf(r[by]) + 9) % 9 : by === "meal_types" ? (r.meal_types || []).join(", ") : r[by] || "~");
+    const value = (r) => (by === "cooked" ? r.history?.cooked || 0 : by === "cost" ? (r.cost?.known ? r.cost.total : 1e9) : by === "total_time" ? minutes(r.total_time) : by === "servings" ? r.servings || 0 : order[by] ? (order[by].indexOf(r[by]) + 9) % 9 : by === "meal_types" ? (r.meal_types || []).join(", ") : r[by] || "~");
     return this.view.recipes.filter(fits).sort((a, b) => { const x = value(a), y = value(b); return (typeof x === "number" ? (x === y ? 0 : x - y) : natural.compare(x, y)) * way || natural.compare(a.name, b.name); });
   }
   _needs(r) { return !r.servings || r.missing || r.warnings || r.review; }
@@ -431,12 +464,12 @@ class FamilyKitchenPanel extends KitchenCard {
     else html = `${said}${this._table(rows, href)}`;
     this._paint(view.querySelector("#list"), html);
     const trash = this.view.trash.length;
-    this._paint(view.querySelector("#foot"), `${trash ? `<button class="btn small" data-do="trash">Recently deleted (${trash})</button>` : ""}${this.view.admin ? `<button class="btn small" data-do="save">Save a copy of everything</button>` : ""}`);
+    this._paint(view.querySelector("#foot"), `<button class="btn small slim" data-do="settings">Kitchen settings</button>${trash ? `<button class="btn small" data-do="trash">Recently deleted (${trash})</button>` : ""}${this.view.admin ? `<button class="btn small" data-do="save">Save a copy of everything</button>` : ""}`);
     this._bulk();
     if (this.pop) this._anchor()?.setAttribute("aria-expanded", "true");
   }
   _table(rows, href) {
-    const cols = [["name", "Name"], ["tier", "List"], ["meal_types", "Meal"], ["effort", "Effort"], ["protein", "Main ingredient"], ["servings", "Serves"], ["total_time", "Time"], ["cooked", "Cooked"]];
+    const cols = [["name", "Name"], ["tier", "List"], ["meal_types", "Meal"], ["effort", "Effort"], ["protein", "Main ingredient"], ["servings", "Serves"], ["total_time", "Time"], ["cost", "Costs"], ["cooked", "Cooked"]];
     const all = rows.length && rows.every((r) => this.sel.has(r.id));
     const none = `<span class="none">Add</span>`;
     const cell = (r, f, html) => `<td><button class="cell" data-do="cell" data-id="${r.id}" data-f="${f}" data-key="${r.id}:${f}" aria-label="${esc(`${LABELS[f]} of ${r.name}`)}">${html || none}</button></td>`;
@@ -444,13 +477,14 @@ class FamilyKitchenPanel extends KitchenCard {
       ${rows.map((r) => `<tr class="${this.sel.has(r.id) ? "sel" : ""}"><td><label class="box"><input type="checkbox" data-pick="${r.id}" data-key="pick:${r.id}" ${this.sel.has(r.id) ? "checked" : ""} aria-label="Select ${esc(r.name)}"></label></td>
         <td><a class="namecell" ${href(r)}>${this._img(r.photo, "256x256") || blank(r)}<div><span>${esc(r.name)}</span>${this._needs(r) ? `<div class="flag" style="font-weight:400;font-size:14px">${esc(this._flags(r))}</div>` : ""}</div></a></td>
         ${cell(r, "tier", pill(r.tier))}${cell(r, "meal_types", (r.meal_types || []).length ? `<span class="pills">${r.meal_types.map(pill).join("")}</span>` : "")}${cell(r, "effort", r.effort && pill(r.effort))}${cell(r, "protein", r.protein && pill(r.protein))}${cell(r, "servings", r.servings && num(r.servings))}${cell(r, "total_time", esc(r.total_time || ""))}
+        <td style="padding:0 10px;font-variant-numeric:tabular-nums" class="sub">${r.cost?.known ? `${dollars(r.cost.total)}${r.servings ? `<div style="font-size:14px">${dollars(r.cost.total / r.servings)} each</div>` : ""}` : ""}</td>
         <td style="padding:0 10px" class="sub">${r.history?.cooked ? count(r.history.cooked, "time") : ""}</td></tr>`).join("")}</tbody></table>`;
   }
   do_look({ v }) { this.look = v; remember("view", v); this.shadowRoot.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === v)); this._list(); }
   do_sort({ k }) { const s = this.tab === "ingredients" ? "isort" : "sort"; this[s] = [k, this[s][0] === k ? -this[s][1] : k === "cooked" ? -1 : 1]; if (s === "sort") remember("sort", this.sort); this._list(); }
   do_filter({ f, key }) { this._choices(key, { title: LABELS[f], options: this._known(f), on: this.filter[f], several: true, none: "Show all", pick: (v) => { this.filter[f] = v; this._list(); this._place(); } }); }
   do_needs() { this.filter.look = !this.filter.look; this._list(); }
-  do_unfilter() { this.filter = { tier: [], meal_types: [], effort: [], protein: [], look: false }; this.aisle = []; this._list(); }
+  do_unfilter() { this.filter = { tier: [], meal_types: [], effort: [], protein: [], look: false }; this.aisle = []; this.waiting = null; this._list(); }
   _tick(el) {
     const id = el.dataset.pick, rows = this._found();
     if (id === "*") rows.forEach((r) => (el.checked ? this.sel.add(r.id) : this.sel.delete(r.id)));
@@ -524,12 +558,12 @@ class FamilyKitchenPanel extends KitchenCard {
     }).join("") + drafted("written", r.rows.length);
     const texts = (f) => { let step = 0; return r[f].map((text, i) => { const head = text.startsWith("# "); if (head) step = 0; return drafted(f, i) + `<li class="text ${f} ${head ? "headline" : ""}">${f === "steps" ? `<span class="n">${head ? "" : ++step}</span>` : ""}${this._ed(f, head ? text.slice(2) : text, { key: `${f}:${i}`, i, label: f === "steps" ? "Step" : "Note" })}${dots(f, i)}</li>`; }).join("") + drafted(f, r[f].length); };
     const add = (f, t) => `<button class="linkish" data-do="add" data-f="${f}">${t}</button>`;
-    return `<div class="rec"><div class="head"><div class="crumbs"><a class="back" href="${BASE}/recipes" data-do="go">‹ All recipes</a><span class="push"></span><button class="btn small" data-do="extraadd" data-id="${r.id}">Shop for it</button><button class="btn small" data-do="when" data-key="when">Plan it</button><button class="btn small" data-do="more" data-key="more" aria-label="More for this recipe">⋮</button></div>
+    return `<div class="rec"><div class="head"><div class="crumbs"><a class="back" href="${BASE}/recipes" data-do="go">‹ All recipes</a><span class="push"></span>${r.steps.length ? `<button class="btn small go" data-do="cook" data-id="${r.id}">Cook it</button>` : ""}<button class="btn small" data-do="extraadd" data-id="${r.id}">Shop for it</button><button class="btn small" data-do="when" data-key="when">Plan it</button><button class="btn small" data-do="more" data-key="more" aria-label="More for this recipe">⋮</button></div>
         ${this._ed("name", r.name, { cls: "title" })}${this._ed("about", r.about, { cls: "lede", hint: "Add a description" })}
         ${r.review ? this._review(r.id, r.review) : ""}
         ${r.servings ? "" : `<div class="note warn" style="margin:12px 0 0"><p>Fill in how many it serves. Its ingredients can't go on a shopping list until then.</p></div>`}</div>
       <aside>${r.photo ? this._img(r.photo, "original", "cover") : ""}<button class="linkish" data-do="photo">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${r.id}">
-        <div class="props">${prop("tier", val("tier", pill(r.tier)))}${prop("meal_types", val("meal_types", (r.meal_types || []).length ? `<span class="pills">${r.meal_types.map(pill).join("")}</span>` : ""))}${prop("effort", val("effort", r.effort && pill(r.effort)))}${prop("protein", val("protein", r.protein && pill(r.protein)))}${prop("servings", val("servings", r.servings && num(r.servings)))}${prop("total_time", val("total_time", esc(r.total_time || "")))}</div><details class="opts rest" ${this._small() && !this._rest ? "" : "open"}><summary>More about it</summary><div class="props">${prop("batch", val("batch", r.batch === "Scale to us" ? BATCHES[1][1] : BATCHES[0][1]))}
+        <div class="props">${prop("tier", val("tier", pill(r.tier)))}${prop("meal_types", val("meal_types", (r.meal_types || []).length ? `<span class="pills">${r.meal_types.map(pill).join("")}</span>` : ""))}${prop("effort", val("effort", r.effort && pill(r.effort)))}${prop("protein", val("protein", r.protein && pill(r.protein)))}${prop("servings", val("servings", r.servings && num(r.servings)))}${prop("total_time", val("total_time", esc(r.total_time || "")))}${r.cost ? prop("cost", `<p style="padding:9px 8px">${dollars(r.cost.total)}${r.servings ? `, ${dollars(r.cost.total / r.servings)} a serving` : ""}${r.cost.unpriced.length ? `<span class="sub" style="display:block;font-size:15px">Without ${esc(r.cost.unpriced.length > 3 ? `${r.cost.unpriced.length} things that have no price yet` : r.cost.unpriced.join(", "))}</span>` : ""}</p>`) : ""}</div><details class="opts rest" ${this._small() && !this._rest ? "" : "open"}><summary>More about it</summary><div class="props">${prop("batch", val("batch", r.batch === "Scale to us" ? BATCHES[1][1] : BATCHES[0][1]))}
         ${prop("source", this._ed("source", r.source, { hint: "Book, page, site or person" }))}${prop("source_link", this._ed("source_link", r.source_link, { hint: "https://" }) + (url ? `<a class="linkish" style="padding:0 8px 8px;display:inline-block" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open it</a>` : ""))}${prop("pairs_with", this._ed("pairs_with", r.pairs_with, { hint: "Sides, or what it uses up" }))}
         <div class="prop"><span class="lab">${LABELS.nutrition}</span><div class="nums">${NUTRITION.map(([k, t]) => `<label>${t}${this._ed("nutrition", n[k], { key: `n:${k}`, label: t, number: true, i: k, hint: "–" })}</label>`).join("")}</div></div>
         ${r.history?.cooked ? `<div class="prop"><span class="lab">Cooked</span><p style="padding:9px 8px">${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}”${v > 1 ? ` ${v} times` : ""}`).join("")}</p></div>` : ""}</div></details></aside>
@@ -638,27 +672,30 @@ class FamilyKitchenPanel extends KitchenCard {
     const view = this.shadowRoot.getElementById("view");
     if (view.dataset.on !== "pantry" || !view.querySelector("#list")) {
       view.dataset.on = "pantry";
-      view.innerHTML = `<div class="in"><div class="tools"><h1>Ingredients</h1><input class="field find" id="find" type="search" placeholder="Search ingredients" aria-label="Search ingredients" value="${esc(this.find)}"></div><div class="tools" id="filters"></div><div id="list"></div></div>`;
+      view.innerHTML = `<div class="in"><div class="tools"><h1>Ingredients</h1><input class="field find" id="find" type="search" placeholder="Search ingredients" aria-label="Search ingredients" value="${esc(this.find)}"><button class="btn small slim" data-do="settings">Kitchen settings</button></div><div class="tools" id="filters"></div><div id="list"></div></div>`;
     }
     this._items();
   }
   _items() {
     const view = this.shadowRoot.getElementById("view"), words = this.find.toLowerCase().split(/\s+/).filter(Boolean), [by, way] = this.isort;
-    const value = (x) => (by === "used" ? x.used.length : by === "category" ? AISLES.indexOf(x.category) : ["package_size", "on_hand"].includes(by) ? x[by] ?? -1 : ["staple", "have_it"].includes(by) ? Number(!x[by]) : x[by] || "~");
-    const rows = this.pantry.filter((x) => (!this.aisle.length || this.aisle.includes(x.category)) && words.every((w) => x.name.toLowerCase().includes(w)))
+    const value = (x) => (by === "used" ? x.used.length : by === "category" ? AISLES.indexOf(x.category) : ["package_size", "on_hand"].includes(by) ? x[by] ?? -1 : by === "costs" ? x.costs ?? 1e9 : ["staple", "have_it"].includes(by) ? Number(!x[by]) : x[by] || "~");
+    const is = { price: (x) => x.used.length && x.costs === null, old: (x) => x.costs !== null && x.costs_old, brand: (x) => x.brand_to_choose };
+    const rows = this.pantry.filter((x) => (!this.waiting || is[this.waiting](x)) && (!this.aisle.length || this.aisle.includes(x.category)) && words.every((w) => x.name.toLowerCase().includes(w)))
       .sort((a, b) => { const x = value(a), y = value(b); return (typeof x === "number" ? x - y : natural.compare(x, y)) * way || natural.compare(a.name, b.name); });
-    this._paint(view.querySelector("#filters"), `<button class="btn small ${this.aisle.length ? "on" : ""}" data-do="aisles" data-key="aisles">Aisle${this.aisle.length ? `: ${esc(this.aisle.join(", "))}` : ""}</button>${this.aisle.length ? `<button class="linkish" data-do="unfilter">Clear</button>` : ""}<span class="sub">${count(rows.length, "ingredient")}</span>`);
-    const cols = [["name", "Name"], ["category", "Aisle"], ["unit", "Measured in"], ["package", "What to pick up"], ["package_size", "One holds"], ["staple", "Always kept"], ["have_it", "In the house"], ["on_hand", "On hand"], ["keeps", "Keeps"], ["used", "Used in"]];
+    this._paint(view.querySelector("#filters"), `<button class="btn small ${this.aisle.length ? "on" : ""}" data-do="aisles" data-key="aisles">Aisle${this.aisle.length ? `: ${esc(this.aisle.join(", "))}` : ""}</button>${Object.entries(WAITING).map(([k, t]) => { const n = this.pantry.filter(is[k]).length; return n || this.waiting === k ? `<button class="btn small ${this.waiting === k ? "on" : ""}" data-do="waiting" data-k="${k}" aria-pressed="${this.waiting === k}">${t} (${n})</button>` : ""; }).join("")}${this.aisle.length || this.waiting ? `<button class="linkish" data-do="unfilter">Clear</button>` : ""}<span class="sub">${count(rows.length, "ingredient")}</span>`);
+    const cols = [["name", "Name"], ["category", "Aisle"], ["unit", "Measured in"], ["package", "What to pick up"], ["package_size", "One holds"], ["buys", "Brand"], ["costs", "Price"], ["staple", "Always kept"], ["have_it", "In the house"], ["on_hand", "On hand"], ["keeps", "Keeps"], ["used", "Used in"]];
     const unit = (x) => (x.unit === "count" ? "" : ` ${x.unit}`);
     const cell = (x, f, html) => `<td><button class="cell" data-do="item" data-id="${x.id}" data-f="${f}" data-key="${x.id}:${f}" aria-label="${esc(`${cols.find((c) => c[0] === f)[1]}, ${x.name}`)}">${html || `<span class="none">Add</span>`}</button></td>`;
     const tick = (x, f, t) => `<td><label class="box"><input type="checkbox" data-set="flip" data-id="${x.id}" data-f="${f}" data-key="${x.id}:${f}" ${x[f] ? "checked" : ""} aria-label="${esc(`${x.name}: ${t}`)}"></label></td>`;
-    this._paint(view.querySelector("#list"), rows.length ? `<table class="ingt"><thead><tr>${cols.map(([k, t]) => `<th ${by === k ? `aria-sort="${way > 0 ? "ascending" : "descending"}"` : ""}><button data-do="sort" data-k="${k}">${t}</button></th>`).join("")}</tr></thead><tbody>${rows.map((x) => `<tr>${cell(x, "name", `<b style="font-weight:500">${esc(x.name)}</b>`)}${cell(x, "category", pill(x.category))}${cell(x, "unit", x.unit === "count" ? "each" : esc(x.unit))}${cell(x, "package", esc(x.package || ""))}${cell(x, "package_size", x.package_size ? `${num(x.package_size)}${unit(x)}${x.size_checked ? "" : ` <span class="sub">guess</span>`}` : "")}${tick(x, "staple", "always kept")}${tick(x, "have_it", "in the house")}${cell(x, "on_hand", x.on_hand ? `${num(x.on_hand)}${unit(x)}` : "")}${cell(x, "keeps", esc(x.keeps || ""))}${cell(x, "used", x.used.length ? count(x.used.length, "recipe") : `<span class="none">Nothing</span>`)}</tr>`).join("")}</tbody></table>` : `<p class="sub">Nothing matches.</p>`);
+    this._paint(view.querySelector("#list"), rows.length ? `<table class="ingt"><thead><tr>${cols.map(([k, t]) => `<th ${by === k ? `aria-sort="${way > 0 ? "ascending" : "descending"}"` : ""}><button data-do="sort" data-k="${k}">${t}</button></th>`).join("")}</tr></thead><tbody>${rows.map((x) => `<tr>${cell(x, "name", `<b style="font-weight:500">${esc(x.name)}</b>`)}${cell(x, "category", pill(x.category))}${cell(x, "unit", x.unit === "count" ? "each" : esc(x.unit))}${cell(x, "package", esc(x.package || ""))}${cell(x, "package_size", x.package_size ? `${num(x.package_size)}${unit(x)}${x.size_checked ? "" : ` <span class="sub">guess</span>`}` : "")}${cell(x, "buys", x.brand_to_choose ? `<span class="old">${x.brands.some((b) => b.brand !== this.view.settings.brand) ? "Choose one" : "Duet is looking"}</span>` : esc(x.buys))}${cell(x, "costs", x.costs === null ? "" : `${dollars(x.costs)} <span class="sub ${x.costs_old ? "old" : ""}" style="display:block;font-size:14px">${x.costs_at ? shortDate(x.costs_at) : "no date"}</span>`)}${tick(x, "staple", "always kept")}${tick(x, "have_it", "in the house")}${cell(x, "on_hand", x.on_hand ? `${num(x.on_hand)}${unit(x)}` : "")}${cell(x, "keeps", esc(x.keeps || ""))}${cell(x, "used", x.used.length ? count(x.used.length, "recipe") : `<span class="none">Nothing</span>`)}</tr>`).join("")}</tbody></table>` : `<p class="sub">Nothing matches.</p>`);
     if (this.pop) this._anchor()?.setAttribute("aria-expanded", "true");
   }
+  do_waiting({ k }) { this.waiting = this.waiting === k ? null : k; this._items(); }
   do_aisles({ key }) { this._choices(key, { title: "Aisle", options: AISLES, on: this.aisle, several: true, none: "Show all", pick: (v) => { this.aisle = v; this._items(); this._place(); } }); }
   set_flip({ id, f }, _, el) { this.save("edit_ingredient", { ingredient: id, changes: { [f]: el.checked } }).then((ok) => { if (!ok) el.checked = !el.checked; }); }
   do_item({ id, f, key }) {
     const x = this.pantry.find((p) => p.id === id), save = (value) => this.save("edit_ingredient", { ingredient: id, changes: { [f]: value } }, `${x.name} saved.`), unit = x.unit === "count" ? "" : x.unit;
+    if (f === "buys" || f === "costs") { this.do_store({ id }); return; }
     if (f === "name") this._type(key, { title: "Name", value: x.name, empty: false, save });
     if (f === "category") this._choices(key, { title: "Aisle", options: AISLES, on: [x.category], pick: (v) => v && save(v) });
     if (f === "unit") this._choices(key, { title: x.used.length ? "Measured in. Recipe amounts are converted." : "Measured in", options: UNIT_NAMES, on: [x.unit], pick: (v) => v && v !== x.unit && save(v) });

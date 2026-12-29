@@ -28,10 +28,11 @@ from .store import Kitchen, KitchenError
 
 PROMPT = (
     "Family Kitchen holds this family's recipes, weekly dinners and shopping list. Read before you write, and use "
-    "names exactly as they are given. Home Assistant does the shopping math; don't work out packages yourself. "
-    "Picking and settling dinners, starting a week, choosing Favorites and approving a list are the family's decisions. Make those "
+    "names exactly as they are given. Home Assistant does the shopping math; don't work out packages, unit prices or totals yourself. "
+    "Picking and settling dinners, starting a week, choosing Favorites or brands and approving a list are the family's decisions. Make those "
     "changes only when one of them tells you to, for exactly what they said, and never on a schedule or your own judgment. "
-    "Never check out a store cart. Never invent recipe, plan or shopping data: if you can't read something, ask."
+    "Looking up prices needs nobody's word: get_research_queue says what to look up. "
+    "Never check out a store cart. Never invent recipe, plan, price or shopping data: if you can't read something, ask."
 )
 
 
@@ -140,7 +141,7 @@ SPECS = (
         "get_plan",
         "See the week's dinners",
         "One week's dinners by day: what the family picked, the options they still have, either/or choices and what is being bought for them, nights without a dinner, what will be left over from "
-        "packages they'll open, what they ate in the last five weeks, and whether the shopping list is approved.",
+        "packages they'll open, what they ate in the last five weeks, what the list will cost as far as prices are known, and whether the shopping list is approved.",
         vol.Schema({vol.Optional("week", description=WEEK): str}),
         lambda kitchen, args, by: kitchen.plan(_week(args)),
     ),
@@ -181,6 +182,14 @@ SPECS = (
         "The list the family approved, in whole packages. Only shop when status is 'approved', and only from 'buy'. Otherwise it says what has to happen first.",
         vol.Schema({vol.Optional("week", description=LIST): str}),
         lambda kitchen, args, by: kitchen.shopping_list(_list_name(args)),
+    ),
+    Spec(
+        "get_research_queue",
+        "See which prices to look up",
+        "What has to be looked up at the store, the most useful first: brands the family asked about, then what is on a list now, then ingredients that came in with a new recipe, then what was never looked up, then prices that are too old. "
+        "It says which brand to look for and what is on file. Work from the top.",
+        vol.Schema({vol.Optional("limit", description="How many to return. 40 if left out.", default=40): vol.All(vol.Coerce(int), vol.Range(min=1, max=200))}),
+        lambda kitchen, args, by: kitchen.research_queue(args["limit"]),
     ),
     Spec(
         "add_recipe",
@@ -357,6 +366,63 @@ SPECS = (
         writes=True,
     ),
     Spec(
+        "record_store_research",
+        "Record sizes and prices",
+        "Saves what the store's pages say about ingredients: every size the store sells in the brand asked for, with its regular price. Copy what is printed and don't work anything out: Home Assistant converts the sizes, "
+        "puts today's date on them and chooses the cheapest packages. It answers what it understood and which prices moved a lot, so you can check for misreadings. Nothing is saved if anything is wrong. "
+        "This never changes a list that is already approved.",
+        vol.Schema(
+            {
+                vol.Required("store", description="The store the prices are for, as the site shows it, like 'Meijer, Main Street'."): _text(100),
+                vol.Required("ingredients"): _list(
+                    vol.Schema(
+                        {
+                            vol.Required("ingredient", description="Its exact name from get_research_queue."): _text(100),
+                            vol.Optional("not_found", description="True if the store doesn't sell it in that brand.", default=False): bool,
+                            vol.Optional("products", description="One entry for every size and product that fits a recipe."): _list(
+                                vol.Schema(
+                                    {
+                                        vol.Required("brand", description="As printed. 'Meijer' for the store's own brand."): _text(60),
+                                        vol.Required("product", description="The product's full name on the store's page."): _text(200),
+                                        vol.Required("size", description="The size of one, as printed, like '16 oz', '2 x 8 oz', '12 ct', or 'per lb' or 'about 2.5 lb' for something sold by weight."): _text(80),
+                                        vol.Optional("price", description="The regular price of one, in dollars. With by_weight, the price per pound."): AMOUNT,
+                                        vol.Optional("sale_price", description="Only if it's on sale now. Shown, but totals use the regular price."): AMOUNT,
+                                        vol.Optional("sale_ends", description="As printed."): _text(40),
+                                        vol.Optional("needs_coupon", description="True if the sale price needs a coupon or sign-up.", default=False): bool,
+                                        vol.Optional("by_weight", description="True if price is per pound.", default=False): bool,
+                                        vol.Optional("available", description="False if it's out of stock.", default=True): bool,
+                                        vol.Optional("no_longer_sold", description="True for a size on file that the store has dropped.", default=False): bool,
+                                        vol.Optional("note"): _text(200),
+                                    }
+                                ),
+                                40,
+                            ),
+                        }
+                    ),
+                    60,
+                    1,
+                ),
+            }
+        ),
+        lambda kitchen, args, by: kitchen.record_research(args["store"], args["ingredients"]),
+        writes=True,
+    ),
+    Spec(
+        "set_brand",
+        "Change an ingredient's brand",
+        "Changes which brand the list buys for an ingredient, from now on. " + ON_THEIR_WORD + " With find_brands it puts the ingredient on the research queue, so the family can choose from what the store has.",
+        vol.Schema(
+            {
+                vol.Required("ingredient", description="Its exact name."): _text(100),
+                vol.Optional("brand", description="The brand they chose, as the store prints it. 'Meijer' goes back to the store's own."): _text(60),
+                vol.Optional("find_brands", description="True if they want a name brand but haven't said which.", default=False): bool,
+                **ORDER,
+            }
+        ),
+        lambda kitchen, args, by: kitchen.choose_brand(args["ingredient"], args.get("brand"), args["find_brands"], _order(args), by),
+        writes=True,
+    ),
+    Spec(
         "report_cart",
         "Report the store cart",
         "Compares the store's cart with the approved list and shows the family the result. Report the whole cart each time, exactly as the store's cart page shows it. "
@@ -371,6 +437,9 @@ SPECS = (
                             vol.Required("product", description="The product's full name on the store's page."): _text(200),
                             vol.Required("size", description="The size of one, as printed on the page, like '15.5 oz', '2 lb', '12 ct', 'each' or 'per lb'."): _text(80),
                             vol.Required("count", description="How many are in the cart. 0 if it couldn't be found."): AMOUNT,
+                            vol.Optional("price", description="The regular price of one, in dollars, even when it's on sale. For something sold by weight, the price for the size you gave."): AMOUNT,
+                            vol.Optional("sale_price", description="What one costs now, only if it's on sale."): AMOUNT,
+                            vol.Optional("brand", description="As printed, if it isn't the brand on the list."): _text(60),
                             vol.Optional("substitute", description="True if it isn't the product the list means.", default=False): bool,
                             vol.Optional("note"): _text(200),
                         }

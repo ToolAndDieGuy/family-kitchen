@@ -91,10 +91,10 @@ def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: Message) -> N
     send()
 
 
-@_command({vol.Required("type"): "family_kitchen/recipe", vol.Required("recipe"): ID})
+@_command({vol.Required("type"): "family_kitchen/recipe", vol.Required("recipe"): ID, vol.Optional("batches", default=1): vol.All(NUMBER, vol.Range(min=0.01, max=100))})
 def ws_recipe(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     """One recipe in full."""
-    return kitchen.recipe(msg["recipe"])
+    return kitchen.recipe(msg["recipe"], msg["batches"])
 
 
 @_command(
@@ -116,11 +116,15 @@ def ws_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
         vol.Required("week"): _week,
         vol.Required("day"): vol.In(rules.DAYS),
         vol.Optional("recipe"): vol.Any(None, ID),
+        vol.Optional("servings"): vol.Any(None, NUMBER),
     }
 )
 def ws_add_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     """Plan a recipe or a leftovers night."""
-    return kitchen.add_meal(msg["week"], msg["day"], msg.get("recipe"))
+    key = kitchen.add_meal(msg["week"], msg["day"], msg.get("recipe"))
+    if msg.get("servings"):
+        kitchen.meal(key, "servings", msg["servings"])
+    return key
 
 
 @_command(
@@ -129,11 +133,59 @@ def ws_add_meal(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
         vol.Required("week"): _week,
         vol.Required("day"): vol.In(rules.DAYS),
         vol.Optional("meal"): vol.Any(None, ID),
+        vol.Optional("leftovers_of"): vol.Any(None, ID),
     }
 )
 def ws_place(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
     """Put a dinner on a day, or a leftovers night when there is no dinner."""
-    return Editor(kitchen).place(msg.get("meal"), msg["week"], msg["day"])
+    return Editor(kitchen).place(msg.get("meal"), msg["week"], msg["day"], msg.get("leftovers_of"))
+
+
+@_command({vol.Required("type"): "family_kitchen/try_out", vol.Required("week"): _week, vol.Optional("meal"): vol.Any(None, ID)})
+def ws_try_out(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """What the week would cost with a dinner on each day. Changes nothing."""
+    return kitchen.try_out(msg.get("meal"), msg["week"])
+
+
+@_command({vol.Required("type"): "family_kitchen/set_brand", vol.Required("ingredient"): ID, vol.Optional("brand"): vol.Any(None, vol.All(str, vol.Length(max=60))), vol.Optional("choose", default=False): bool})
+def ws_set_brand(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Choose the brand of an ingredient, or ask which brands there are."""
+    kitchen.set_brand(msg["ingredient"], msg.get("brand"), msg["choose"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/edit_size",
+        vol.Required("ingredient"): ID,
+        vol.Required("size"): ID,
+        vol.Required("changes"): {vol.Optional("holds"): NUMBER, vol.Optional("price"): NUMBER, vol.Optional("remove"): bool},
+    }
+)
+def ws_edit_size(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Correct a size on file."""
+    kitchen.edit_size(msg["ingredient"], msg["size"], msg["changes"])
+
+
+@_command(
+    {
+        vol.Required("type"): "family_kitchen/settings",
+        vol.Required("changes"): {
+            vol.Optional("brand"): vol.All(str, vol.Length(max=60)),
+            vol.Optional("stale_days"): vol.All(int, vol.Range(min=1, max=365)),
+            vol.Optional("servings"): NUMBER,
+            vol.Optional("dinner_time"): vol.Match(r"^([01]\d|2[0-3]):[0-5]\d$"),
+        },
+    }
+)
+def ws_settings(kitchen: Kitchen, connection: Connection, msg: Message) -> None:
+    """Change what the whole kitchen goes by."""
+    kitchen.set_settings(msg["changes"])
+
+
+@_command({vol.Required("type"): "family_kitchen/load_research", vol.Required("text"): vol.All(str, vol.Length(max=2_000_000))}, admin=True)
+def ws_load_research(kitchen: Kitchen, connection: Connection, msg: Message) -> Any:
+    """Load the price or brand file an AI app kept."""
+    return kitchen.load_research(msg["text"])
 
 
 @_command({vol.Required("type"): "family_kitchen/start_week", vol.Required("week"): _week})
@@ -358,6 +410,8 @@ def ws_new_ingredient(kitchen: Kitchen, connection: Connection, msg: Message) ->
             vol.Optional("have_it"): bool,
             vol.Optional("size_checked"): bool,
             vol.Optional("on_hand"): vol.Any(None, NUMBER),
+            vol.Optional("price"): vol.Any(None, NUMBER),
+            vol.Optional("pinned"): bool,
             vol.Optional("keeps"): vol.Any(None, _text(40)),
             vol.Optional("notes"): vol.Any(None, _text(1000)),
         },
@@ -475,6 +529,11 @@ def async_register(hass: HomeAssistant) -> None:
         ws_meal,
         ws_add_meal,
         ws_place,
+        ws_try_out,
+        ws_set_brand,
+        ws_edit_size,
+        ws_settings,
+        ws_load_research,
         ws_start_week,
         ws_ingredient,
         ws_approve,

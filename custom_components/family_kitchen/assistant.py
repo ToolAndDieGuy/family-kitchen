@@ -1,8 +1,9 @@
 """What an AI app may do with the kitchen, and what it is told.
 
-It can read, add and correct recipes, suggest dinners and report a store cart.
-There is no way from here to pick a dinner, approve a list, delete a recipe,
-make one a Favorite, tick off the pantry or mark a change as checked. Those are
+It can read, add and correct recipes, suggest dinners, look up what the store sells
+and report a store cart. It picks a dinner, approves a list, makes a Favorite or changes
+a brand only on the word of someone in the family, which is written down. There is no way
+from here to delete a recipe, tick off the pantry or mark a change as checked. Those are
 for people, on the pages. Everything it adds or changes is marked until someone
 in the family has looked at it, and a change can be undone.
 """
@@ -17,7 +18,7 @@ from typing import Any
 from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
-from . import cart, quantity, rules
+from . import cart, products, quantity, rules
 from .rules import Data
 from .store import Kitchen, KitchenError, _new_id, _positive
 
@@ -30,6 +31,7 @@ LABELS = {
 OPTIONS_A_DAY = 3
 WEEKS_AHEAD = 2
 ORDERS_KEPT = 50
+QUEUE = 40
 
 
 class Assistant:
@@ -90,7 +92,7 @@ class Assistant:
             "week": week,
             "today": dt_util.now().date().isoformat(),
             "current_shopping_week": self.data["shopping_week"],
-            "servings_we_eat": rules.OUR_SERVINGS,
+            "servings_we_eat": products.setting(self.data, "servings"),
             "days": days,
             "nights_without_a_dinner": [day["day"] for day in days if not day["picked"]],
             "left_over_from_picked_dinners": [
@@ -98,6 +100,7 @@ class Assistant:
                 for line in current["buy"]
                 if line["left"] > 0 and not line["staple"]
             ],
+            "estimated_cost": self._estimate(current["buy"]),
             "eaten_lately": lately,
             "list": self._list_status(week),
         }
@@ -111,11 +114,18 @@ class Assistant:
         out = {"dinner": self._title(meal), "effort": meal["slot"] if meal["slot"] in rules.EFFORTS else (recipe or {}).get("effort")}
         if meal["slot"] in (rules.CONFIRMED, rules.CARRY):
             out |= {"cooked": bool(meal.get("cooked")), "rating": meal.get("rating"), "moving_to_next_week": meal["slot"] == rules.CARRY, "already_bought": bool(meal.get("already_bought"))}
+        if recipe and recipe.get("servings"):
+            out["times_the_recipe"] = round(rules.batches_of(self.data, meal) or 1, 2)
         if found := self._choices_of(recipe, meal.get("picks")):
             out["choices"] = found
         if meal.get("why"):
             out["why"] = meal["why"]
         return out
+
+    def _estimate(self, lines: list[Data]) -> Data:
+        """What a list comes to, and what that leaves out."""
+        money = products.money(self.data, lines, self.kitchen.today())
+        return {"total": money["total"], "without_a_price": money["unpriced"], "price_is_old": money["stale"], "oldest_price": money["oldest"]}
 
     def recipes(self, search: str | None, meal_type: str | None, tier: str | None, effort: str | None, with_ingredients: bool) -> Data:
         """Recipes in short. A search looks at names, protein and ingredients."""
@@ -130,6 +140,8 @@ class Assistant:
             row = {key: recipe.get(key) for key in ("name", "tier", "effort", "meal_types", "protein", "total_time", "servings")}
             if seen := past.get(recipe["id"]):
                 row["history"] = seen
+            if cost := self.kitchen.costs.get(recipe["id"]):
+                row["food_costs"] = {"total": cost["total"], "per_serving": round(cost["total"] / recipe["servings"], 2) if recipe.get("servings") else None, "without_a_price": cost["unpriced"]}
             if fix := self._to_fix(recipe):
                 row["to_fix"] = len(fix)
             if with_ingredients:
@@ -174,7 +186,7 @@ class Assistant:
         words = (search or "").lower().split()
         rows = sorted(self.data["ingredients"].values(), key=lambda item: item["name"].lower())
         out = [
-            {"item": item["name"], "unit": item["unit"], "package": item.get("package"), "package_holds": item.get("package_size"), "always_in_the_house": bool(item.get("staple")), "aisle": item.get("category")}
+            {"item": item["name"], "unit": item["unit"], "package": item.get("package"), "package_holds": item.get("package_size"), "brand": products.brand_of(self.data, item), "always_in_the_house": bool(item.get("staple")), "aisle": item.get("category")}
             for item in rows
             if all(word in item["name"].lower() for word in words)
         ]
@@ -200,13 +212,16 @@ class Assistant:
                 "buy": [
                     {
                         "item": line["name"], "packages": line["packages"], "package": line["package"], "aisle": line["category"],
+                        "brand": line.get("brand") or products.brand_of(self.data, self.data["ingredients"].get(line["ingredient"], {})),
+                        **({"products": [{key: product[key] for key in ("brand", "product", "size", "count")} for product in line["products"]]} if line.get("products") else {}),
                         "dinners_need": f"{quantity.plain(line['need'])} {line['unit']}", "have": line["on_hand"],
                         "package_size_is_a_guess": not line["size_checked"], "for": sorted({use["title"] for use in line["uses"]}),
                         **({"buy_it_whole": f"In one piece, not {rules.said_forms(line, amounts=False)}. They grate it themselves."} if line.get("forms") else {}),
                     }
                     for line in approval["list"]["buy"]
                 ],
-                "next": "Fill the store cart from this list, then call report_cart with what the store's page shows for every item. Never check out.",
+                "estimated_cost": self._estimate(current["buy"]),
+                "next": "Fill the store cart from this list, in the brand it names. Where it names products, buy those products and counts. Then call report_cart with what the store's page shows for every item, prices included. Never check out.",
             }  # fmt: skip
             return out
         if status != "not approved":
@@ -220,7 +235,8 @@ class Assistant:
         ]
         out["assumed_in_the_house"] = [line["name"] for line in current["have"] if line["have_it"]]
         out["fix_first"] = [f"{problem['title']}: {problem['text']}" for problem in current["problems"]]
-        out["draft_to_talk_about_only"] = [f"{line['name']}: {line['packages']} × {line['package']}" for line in current["buy"]]
+        out["draft_to_talk_about_only"] = [f"{line['name']}: {rules.asked(line)}" + (f", ${line['cost']:.2f}" if line["cost"] is not None else "") for line in current["buy"]]
+        out["estimated_cost"] = self._estimate(current["buy"])
         return out
 
     # Recipes
@@ -626,6 +642,7 @@ class Assistant:
             did = [self._change(week, change) for change in wanted]
         except KitchenError:
             self.data["meals"] = before
+            self.kitchen.take_back()
             self.kitchen.changed()
             raise
         self._note(by, order, "; ".join(did))
@@ -700,7 +717,7 @@ class Assistant:
         return {
             "saved": True,
             "recipes": [
-                {"recipe": meal["title"], "servings": rules.servings_to_make(meal, self.data["recipes"][meal["recipe"]]), "to_fix": self._to_fix(self.data["recipes"][meal["recipe"]])}
+                {"recipe": meal["title"], "servings": rules.servings_to_make(meal, self.data["recipes"][meal["recipe"]], products.setting(self.data, "servings")), "to_fix": self._to_fix(self.data["recipes"][meal["recipe"]])}
                 for meal in rules.extra_meals(self.data)
             ],
             **out,
@@ -715,6 +732,106 @@ class Assistant:
             raise KitchenError(f"{recipe['name']} has no choice “{wrong[0]}”." + (f" It has: {', '.join(offered)}." if offered else " It has no choices."))
         return picks
 
+    # What the store sells
+
+    def research_queue(self, limit: int | None) -> Data:
+        """What has to be looked up at the store, the most useful first."""
+        today = self.kitchen.today()
+        need = {line["ingredient"]: line for line in rules.shopping_list(self.data, self.data["shopping_week"])["buy"]}
+        need |= {line["ingredient"]: line for line in rules.shopping_list(self.data, rules.EXTRA)["buy"] if line["ingredient"] not in need}
+        used: dict[str, int] = {}
+        for recipe in self.data["recipes"].values():
+            for key in {line.get("ingredient") for line in recipe["lines"]}:
+                used[key or ""] = used.get(key or "", 0) + 1
+        rank = {"brands wanted": 0, "new ingredient": 2, "never researched": 3, "no price": 3, "price is old": 4, "not found last time": 5}
+        waiting = []
+        for item in self.data["ingredients"].values():
+            # What no recipe uses is never bought, so nobody needs its price.
+            if (why := products.why_research(self.data, item, today)) and (item["id"] in need or used.get(item["id"])):
+                order = min(rank[why], 1) if item["id"] in need else rank[why]
+                waiting.append(((order, products.researched(item) or "", -used.get(item["id"], 0), item["name"].lower()), why, item))
+        waiting.sort(key=lambda row: row[0])
+        out = []
+        for _, why, item in waiting[: limit or QUEUE]:
+            line = need.get(item["id"])
+            out.append(
+                {
+                    "ingredient": item["name"], "why": why, "find": "the name brands there are, with a size and price for each" if why == "brands wanted" else f"every size of {products.brand_of(self.data, item)}",
+                    "brand": None if why == "brands wanted" else products.brand_of(self.data, item), "counted_in": item["unit"], "expected_package": item.get("package"), "aisle": item.get("category"),
+                    "on_a_list_now": bool(line), **({"needed": f"{quantity.plain(line['need'])} {line['unit']}"} if line else {}),
+                    **({"buy_it_whole": "A block or piece, not shredded, grated or sliced."} if line and line.get("forms") else {}), **({"notes": item["notes"]} if item.get("notes") else {}),
+                    "on_file": [{key: size.get(key) for key in ("brand", "product", "size", "price", "at")} for size in item.get("sizes") or [] if not size.get("gone")],
+                }
+            )  # fmt: skip
+        return {
+            "today": today, "still_to_do": len(waiting), "queue": out, "prices_last_days": products.setting(self.data, "stale_days"), "usual_brand": products.setting(self.data, "brand"),
+            "next": "Look each one up on the store's own page and send what it says with record_store_research, ten or so at a time." if out else "Nothing has to be looked up. Every price is recent.",
+        }  # fmt: skip
+
+    @callback
+    def record_research(self, store: str, found: list[Data]) -> Data:
+        """Put what the store's pages said on file, stamped with today. All of it or none of it."""
+        day = self.kitchen.today()
+        rows = [(self._find("ingredients", entry["ingredient"]), entry) for entry in found]
+        for item, entry in rows:
+            if sum(other is item for other, _ in rows) > 1:
+                raise KitchenError(f"{item['name']} is in there twice. Put all its products in one entry.")
+            if bool(entry.get("products")) == bool(entry.get("not_found")):
+                raise KitchenError(f"{item['name']}: give the products that were found, or not_found.")
+            for product in entry.get("products") or []:
+                for key, text in (("price", "price"), ("sale_price", "sale price")):
+                    if product.get(key) is not None:
+                        _positive(product[key], f"The {text} of {product['product']}")
+                if product.get("sale_price") and not product.get("price"):
+                    raise KitchenError(f"{product['product']}: give the regular price too. Totals go by that one.")
+        saved, moved, unread, unsaid = [], [], [], []
+        for item, entry in rows:
+            before = [size["id"] for size in item.get("sizes") or [] if not size.get("gone")]
+            given = [
+                {**{key: product.get(key) for key in ("brand", "product", "size", "price", "sale_price", "sale_ends", "note")}, "coupon": product["needs_coupon"], "by_weight": product["by_weight"], "available": product["available"], "gone": product["no_longer_sold"]}
+                for product in entry.get("products") or []
+            ]
+            told = products.record(self.data, item, given, day, products.tidy(store), "research")
+            saved.append({"ingredient": item["name"], "products": told["saved"]} if given else {"ingredient": item["name"], "products": [], "result": "Noted as not found."})
+            moved += [f"{item['name']}: {text}" for text in told["moved"]]
+            unread += [f"{item['name']}: {text}" for text in told["unread"]]
+            looked = {products.tidy(product["brand"]).lower() for product in given}
+            unsaid += [
+                f"{item['name']}: {size['product']} ({size['size']}), last seen {size['at']}"
+                for size in item.get("sizes") or []
+                if size["id"] in before and size["at"] != day and not size.get("gone") and size["brand"].lower() in looked
+            ]
+        self.kitchen.changed()
+        self.kitchen.tell("prices_recorded", {"things": len(rows), "store": products.tidy(store)})
+        return {
+            "saved": True, "date": day, "understood": saved, "moved_more_than_15_percent": moved, "size_not_understood": unread, "on_file_but_not_mentioned": unsaid,
+            "still_to_do": self.research_queue(1)["still_to_do"],
+            "next": " ".join([
+                "Compare one_costs and holds with the page.", *(["Look again at the prices that moved a lot, and send a row again if it was misread."] if moved else []),
+                *(["Send the ones whose size wasn't understood again, with the size printed on the package."] if unread else []),
+                *(["For each size on file you didn't mention: send its price, or no_longer_sold if the store dropped it."] if unsaid else []),
+            ]),
+        }  # fmt: skip
+
+    @callback
+    def choose_brand(self, name: str, brand: str | None, look: bool, order: Data, by: str) -> Data:
+        """Change the brand of an ingredient, on someone's word."""
+        item = self._find("ingredients", name)
+        if look == bool(brand):
+            raise KitchenError("Give the brand they chose, or find_brands if they want to see which ones there are.")
+        self.kitchen.set_brand(item["id"], brand, choose=look)
+        now = products.brand_of(self.data, item)
+        self._note(by, order, f"{item['name']}: wants to see the name brands" if look else f"{item['name']}: brand is now {now}")
+        self.kitchen.changed()
+        known = [entry for entry in products.brands(item) if products.same(entry["brand"], now)]
+        return {
+            "saved": True, "ingredient": item["name"], "brand": now, "brands_on_file": [{"brand": entry["brand"], "sizes": [f"{size['product']}, {size['size']}" + (f", ${size['each']:.2f}" if size["each"] is not None else "") for size in entry["sizes"]]} for entry in products.brands(item)],
+            "list": self._list_status(self.data["shopping_week"]),
+            "next": "Look up the name brands and send them with record_store_research. Then show the family what you found." if look
+            else "The list uses this brand from now on. If it was approved and changed, it has to be approved again." if known
+            else f"There are no sizes of {now} on file yet. Look them up and send them with record_store_research.",
+        }  # fmt: skip
+
     # The cart
 
     @callback
@@ -727,8 +844,21 @@ class Assistant:
         for product in reported:
             _positive(product["count"] or 1, f"The count of {product['item']}")
         result = cart.check(approval["list"], reported)
+        names = {line["name"].lower(): line["ingredient"] for line in approval["list"]["buy"]}
+        for product in reported:
+            # What a cart page shows is as good a price as one that was looked up.
+            item = self.data["ingredients"].get(names.get(product["item"].strip().lower(), ""))
+            if item and product.get("price") and product["count"] and not product["substitute"]:
+                _positive(product["price"], f"The price of {product['item']}")
+                brand = product.get("brand") or products.brand_of(self.data, item)
+                products.record(self.data, item, [{"brand": brand, "product": product["product"], "size": product["size"], "price": product["price"], "sale_price": product.get("sale_price"), "available": True}], self.kitchen.today(), None, "cart")
+        # The cart comes to what they'd pay now. What is kept for later weeks is the regular price.
+        total = sum((product.get("sale_price") or product.get("price") or 0) * product["count"] for product in reported)
+        if total:
+            result["total"], result["without_price"] = round(total, 2), sum(1 for product in reported if product["count"] and not product.get("price"))
         self.data["carts"][week] = {"by": by, "at": dt_util.utcnow().isoformat(), "fingerprint": approval["list"]["fingerprint"], **result}
         self.kitchen.changed()
+        self.kitchen.tell("cart_reported", {"week": week, "to_fix": sum(line["status"] in (cart.SHORT, cart.MISSING, cart.OVER, cart.SIZE) for line in result["lines"]), "total": result.get("total")})
         fix = [line for line in result["lines"] if line["status"] in (cart.SHORT, cart.MISSING, cart.OVER, cart.SIZE)]
         swaps = [line for line in result["lines"] if line["status"] == cart.SWAP]
         return {

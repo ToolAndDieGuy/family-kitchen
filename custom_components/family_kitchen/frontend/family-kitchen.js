@@ -15,6 +15,9 @@ const RATINGS = ["Make again", "Fine", "Skip it"];
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const num = (v) => String(Math.round(v * 100) / 100);
+const dollars = (v) => `$${Math.abs(v).toFixed(2)}`;
+/* What a change does to the week's total. */
+const change = (v) => (Math.abs(v) < 0.005 ? "no change in cost" : `${dollars(v)} ${v > 0 ? "more" : "less"}`);
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 // A line that starts with "# " names a part of the recipe, such as "For the dough".
 const part = (line) => (line.startsWith("# ") ? `<li class="part">${esc(line.slice(2))}</li>` : `<li>${esc(line)}</li>`);
@@ -91,7 +94,50 @@ button:disabled { opacity: .45; cursor: default; }
 .opts[open] summary::after { transform: rotate(-135deg); margin: 4px 6px 0; }
 @media (min-width: 1600px) { .picked, .empty { min-height: 150px; } .picked b { font-size: 24px; } .picked i { font-size: 17px; } .option { font-size: 18px; } }
 
+/* What the week comes to. It stays in sight while you plan. */
+.tally { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 10px 0; margin: -10px 0 10px; background: var(--primary-background-color); }
+.tally b { font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.tally .moved { font-weight: 500; padding: 2px 10px; border-radius: 8px; background: var(--secondary-background-color); font-variant-numeric: tabular-nums; animation: settle .3s ease-out; }
+@keyframes settle { from { transform: translateY(6px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tally .moved { animation: none; } }
+
+/* How much of a recipe to make */
+.much { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.much .btn { text-align: left; min-width: 150px; line-height: 1.35; } .much .btn b { display: block; font-weight: 500; font-size: 18px; } .much .btn span { font-weight: 400; font-size: 15px; color: var(--soft); display: block; }
+.was { color: var(--soft); font-size: .84em; display: block; }
+
+/* What the store sells */
+.brands { display: grid; gap: 8px; margin-top: 8px; }
+.brands .btn { display: flex; justify-content: space-between; gap: 4px 18px; text-align: left; flex-wrap: wrap; } .brands .btn span { font-weight: 400; color: var(--soft); }
+.sizes li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.sizes label { font-size: 14px; color: var(--soft); } .sizes .field { display: block; width: 104px; color: var(--primary-text-color); font-size: 16px; }
+.sets label { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 4px 20px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); } .sets .field { width: 100%; } .sets .sub { display: block; font-size: 15px; }
+
+/* Cooking: one step at a time, readable from across the counter */
+dialog.cook { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; background: var(--primary-background-color); }
+.stove { height: 100%; display: grid; grid-template: "head head" auto "food step" minmax(0, 1fr) "foot foot" auto / minmax(260px, 30%) minmax(0, 1fr); }
+.stove header { grid-area: head; display: flex; align-items: center; gap: 16px; padding: calc(12px + env(safe-area-inset-top, 0px)) clamp(16px, 3vw, 40px) 12px; border-bottom: 1px solid var(--line); }
+.stove h1 { flex: 1; min-width: 0; font-size: 20px; font-weight: 500; }
+.food { grid-area: food; overflow: auto; padding: 18px clamp(16px, 2vw, 32px); border-right: 1px solid var(--line); overscroll-behavior: contain; }
+.food h2 { font-size: 18px; font-weight: 500; margin-bottom: 6px; }
+.food li { padding: 8px 10px; margin: 0 -10px; font-size: 17px; line-height: 1.35; border-radius: 8px; color: var(--soft); }
+.food li.part { font-weight: 500; padding-top: 16px; } .food li.now { color: var(--primary-text-color); background: var(--secondary-background-color); font-weight: 500; }
+.now-step { grid-area: step; overflow: auto; padding: clamp(20px, 4vw, 64px); display: grid; align-content: safe center; overscroll-behavior: contain; }
+.now-step p { max-width: 34ch; } .now-step .txt { font-size: clamp(26px, 3.4vw, 50px); line-height: 1.32; text-wrap: pretty; } .now-step .sub { font-size: 18px; margin-bottom: 14px; }
+.stove footer { grid-area: foot; display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; padding: 12px clamp(16px, 3vw, 40px) calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
+dialog.cook .toast { bottom: calc(108px + env(safe-area-inset-bottom, 0px)); }
+.stove footer .btn { min-height: 68px; font-size: 20px; }
+@media (max-width: 760px) {
+  .stove { grid-template: "head" auto "step" minmax(0, 1fr) "food" auto "foot" auto / minmax(0, 1fr); }
+  .food { max-height: 34dvh; border-right: 0; border-top: 1px solid var(--line); padding: 10px 16px; } .food:not(.all) li:not(.now) { display: none; } .food:not(.all) h2 { display: none; }
+  .now-step { align-content: safe center; padding: 20px 18px; }
+  .tally { background: var(--primary-background-color); }
+  .sizes li { grid-template-columns: 1fr 1fr; } .sizes li > :first-child { grid-column: 1 / -1; }
+  .much .btn { flex: 1 1 140px; min-width: 0; }
+}
+
 /* Groceries */
+.item .cost { font-variant-numeric: tabular-nums; float: right; padding-left: 12px; font-weight: 500; font-size: 17px; }
 .aisles { columns: 3 380px; column-gap: 40px; }
 .aisle { break-inside: avoid; margin-bottom: 26px; }
 .aisle h2, .sec { font-size: 18px; font-weight: 500; padding-bottom: 6px; border-bottom: 2px solid var(--primary-text-color); }
@@ -289,7 +335,7 @@ class KitchenCard extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
-    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; this.dialog.className = ""; });
+    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this._sleep(); this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; this.dialog.className = ""; });
   }
   setConfig(config) { this.config = config || {}; }
   getCardSize() { return 12; }
@@ -543,7 +589,7 @@ class KitchenCard extends HTMLElement {
 
   /* `plan` is for a recipe that was opened from the week: what goes above it, and under it. */
   async _recipe(id, plan) {
-    const { ok, result: r } = await this.call("recipe", { recipe: id });
+    const { ok, result: r } = await this.call("recipe", { recipe: id, ...(plan?.batches ? { batches: plan.batches } : {}) });
     if (!ok) return null;
     const facts = [r.effort && `${r.effort} effort`, !/^not listed/i.test(r.total_time || "") && r.total_time, r.servings ? `Serves ${num(r.servings)}` : null].filter(Boolean).join(", ");
     const n = r.nutrition || {};
@@ -551,8 +597,8 @@ class KitchenCard extends HTMLElement {
     const lines = r.lines.map((l, i) => `<li>${esc(l.as_written || l.name)}${flagged.has(i) ? `<p class="sub">${esc(flagged.get(i))} <button class="linkish" data-do="lineok" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}">It's right</button></p>` : ""}${this.edit
       ? `<div class="step"><label class="sub" for="q${i}">Shop for</label><input class="field" id="q${i}" type="number" inputmode="decimal" min="0" step="any" value="${l.qty ?? ""}" data-set="line" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}"><span class="sub">${esc(l.unit === "count" ? "" : l.unit)} ${esc(l.name)}</span><button class="linkish" data-do="removeline" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}" aria-label="Take ${esc(l.name)} off">Take off</button></div>${l.choice ? `<div class="step"><span class="tag">${esc(l.choice)}</span>${l.usual ? `<span class="sub">Bought unless you pick another</span>` : `<button class="linkish" data-do="usualone" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient}">Make this the usual one</button>`}</div>` : ""}` : ""}</li>`).join("");
     const url = link(r.source_link), notion = link(r.notion_url);
-    return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1><button class="btn small" data-do="close">Close</button></header>
-      ${this._img(r.photo, "original", "photo")}<p class="sub">${esc(facts)}</p>
+    return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1>${r.steps.length ? `<button class="btn small go" data-do="cook" data-id="${id}" data-batches="${plan?.batches || 1}" data-meal="${plan?.meal || ""}">Cook it</button>` : ""}<button class="btn small" data-do="close">Close</button></header>
+      ${this._img(r.photo, "original", "photo")}<p class="sub">${esc(facts)}</p>${r.cost ? `<p class="sub">${esc(this._costs(r, plan?.batches))}</p>` : ""}
       ${r.about ? `<p style="margin-top:8px;max-width:70ch">${esc(r.about)}</p>` : ""}
       ${r.history?.cooked ? `<p class="sub">Cooked ${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}” ${v > 1 ? v + " times" : ""}`).join("")}</p>` : ""}
       ${r.review ? this._review(id, r.review) : ""}
@@ -564,17 +610,123 @@ class KitchenCard extends HTMLElement {
       ${plan ? "" : `<h2>Cook it in the week of ${shortDate(this.view.week)}</h2>
       <div class="days">${DAYS.map((d) => `<button class="btn" data-do="plan" data-id="${id}" data-day="${d}" aria-label="${LONG[d]}">${d}</button>`).join("")}</div>
       <button class="linkish" data-do="extraadd" data-id="${id}">Or shop for it outside the week's plan</button>`}
-      <div class="two"><section><h2>${this.edit ? "Shopping amounts" : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map(part).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul>${this.edit ? (this.form ? this._form() : `<button class="btn" style="margin-top:14px" data-do="addline" data-id="${id}">Add an ingredient</button>`) : ""}</section>
-      <section><h2>Steps</h2>${r.steps.length ? `<ol>${r.steps.map(part).join("")}</ol>` : `<p class="sub">The steps haven't been copied over yet.${notion ? ` <a class="linkish" href="${esc(notion)}" target="_blank" rel="noopener noreferrer">Read them in Notion</a>` : ""}</p>`}
+      <div class="two"><section><h2>${this.edit ? "Shopping amounts" : r.scaled ? `Ingredients, ${this._times(r.batches)}` : "Ingredients"}</h2><ul>${(!this.edit && r.written?.length ? r.written.map((text, i) => (r.scaled?.[i] && r.scaled[i] !== text ? `<li>${esc(r.scaled[i])}<span class="was">The recipe says ${esc(text)}</span></li>` : part(text))).join("") + (flagged.size ? `<li class="sub">${count(flagged.size, "shopping amount")} to check. Tap Edit amounts.</li>` : "") : lines) || `<li class="sub">None listed.</li>`}</ul>${this.edit ? (this.form ? this._form() : `<button class="btn" style="margin-top:14px" data-do="addline" data-id="${id}">Add an ingredient</button>`) : ""}</section>
+      <section><h2>Steps</h2>${r.scaled && r.steps.length ? `<p class="sub">Amounts and pan sizes in the steps are still for the whole recipe.</p>` : ""}${r.steps.length ? `<ol>${r.steps.map(part).join("")}</ol>` : `<p class="sub">The steps haven't been copied over yet.${notion ? ` <a class="linkish" href="${esc(notion)}" target="_blank" rel="noopener noreferrer">Read them in Notion</a>` : ""}</p>`}
       ${r.notes.length ? `<h2>Notes</h2><ul>${r.notes.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
       ${r.pairs_with ? `<h2>Goes well with</h2><p>${esc(r.pairs_with)}</p>` : ""}
       ${n.calories ? `<h2>Per serving</h2><p>${[`${num(n.calories)} calories`, n.protein && `${num(n.protein)} g protein`, n.carbs && `${num(n.carbs)} g carbs`, n.fat && `${num(n.fat)} g fat`].filter(Boolean).join(", ")}</p>` : ""}
       ${r.source ? `<h2>From</h2><p>${url ? `<a class="linkish" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(r.source)}</a>` : esc(r.source)}</p>` : ""}</section></div>
-      ${this.edit ? `<h2>How much to make</h2><div class="acts"><button class="btn ${r.batch === "Scale to us" ? "" : "on"}" data-do="batch" data-id="${id}" data-value="Whole recipe">The whole recipe</button><button class="btn ${r.batch === "Scale to us" ? "on" : ""}" data-do="batch" data-id="${id}" data-value="Scale to us">Just enough for us (2.5)</button></div>
+      ${this.edit ? `<h2>How much to make</h2><div class="acts"><button class="btn ${r.batch === "Scale to us" ? "" : "on"}" data-do="batch" data-id="${id}" data-value="Whole recipe">The whole recipe</button><button class="btn ${r.batch === "Scale to us" ? "on" : ""}" data-do="batch" data-id="${id}" data-value="Scale to us">Just enough for us</button></div>
       <div class="step"><label for="sv">Recipe serves</label><input class="field" id="sv" type="number" inputmode="decimal" min="0" step="any" value="${r.servings ?? ""}" data-set="servings_of" data-id="${id}"></div>
       <h2>List</h2><div class="acts">${TIERS.map((t) => `<button class="btn ${r.tier === t ? "on" : ""}" data-do="tier" data-id="${id}" data-value="${t}">${t}</button>`).join("")}</div>` : ""}
       ${plan ? this._hass.panels?.family_kitchen ? `<p style="margin:0 0 20px"><button class="linkish" data-do="wholerecipe" data-id="${id}">Edit this recipe</button></p>` : "" : `<div class="acts"><button class="btn" data-do="edit">${this.edit ? "Done editing" : "Edit amounts"}</button>${this._hass.panels?.family_kitchen ? `<button class="btn" data-do="wholerecipe" data-id="${id}">Edit everything</button>` : ""}${r.photo && !this.edit ? "" : `<button class="btn" data-do="pickphoto">${r.photo ? "Change the photo" : "Add a photo"}</button><input type="file" accept="image/*" hidden data-photo="${id}">`}${r.photo && this.edit ? `<button class="btn" data-do="nophoto" data-id="${id}">Remove the photo</button>` : ""}</div>`}${plan ? plan.under : ""}</div>`;
   }
+
+  _times(by) { return by === 0.5 ? "for half the recipe" : by === 2 ? "for twice the recipe" : by === 1 ? "for the whole recipe" : `for ${num(by)} times the recipe`; }
+  /* What the food in a recipe costs, by the amounts it uses. */
+  _costs(r, batches = 1) {
+    const c = r.cost, serves = r.servings * (batches || 1), gone = c.unpriced.length;
+    return `The food costs about ${dollars(c.total)}${serves ? `, ${dollars(c.total / serves)} a serving` : ""}${gone ? `, without ${gone > 2 ? `${gone} things that have no price yet` : c.unpriced.join(" and ")}` : ""}.`;
+  }
+
+  /* Cooking: full screen, one step at a time, and the screen stays on. */
+  async do_cook({ id, batches, meal }) {
+    const { ok, result: r } = await this.call("recipe", { recipe: id, batches: Number(batches) || 1 });
+    if (!ok) return;
+    let head = null;
+    const steps = [];
+    for (const text of r.steps) if (text.startsWith("# ")) head = text.slice(2); else steps.push({ text, head });
+    if (!steps.length) { this.toast("This recipe has no steps yet."); return; }
+    this.cook = { r, steps, meal, at: 0, all: false };
+    this.form = null;
+    this.dialog.className = "cook";
+    this._wake();
+    this.show(() => this._stove());
+  }
+  /* The ingredients a step names, by the last word of their name: “Cheddar, shredded” is cheddar. */
+  _named(step) {
+    const { r } = this.cook, low = step.toLowerCase(), one = (w) => w.replace(/(ch|sh|ss|x|o)es$/, "$1").replace(/ies$/, "y").replace(/([^s])s$/, "$1");
+    const has = (words) => new RegExp(`\\b${words.replace(/[^\p{L}\p{N} ]/gu, ".")}(e?s)?\\b`, "u").test(low);
+    return new Set(r.rows.map((row, i) => (!row.heading && row.lines.some((at) => {
+      const words = (r.lines[at].name || "").toLowerCase().split(/[,(]/)[0].trim().split(/\s+/), last = words.at(-1), all = [...words.slice(0, -1), one(last)].join(" ");
+      // “Pepper” in a step is the spice, not the bell peppers.
+      return last && (has(all) || (words.length > 1 && one(last) !== last ? new RegExp(`\\b${last.replace(/[^\p{L}]/gu, ".")}\\b`, "u").test(low) : has(one(last))));
+    }) ? i : -1)).filter((i) => i >= 0));
+  }
+  _stove() {
+    const { r, steps, at, all, meal } = this.cook, step = steps[at], now = this._named(step.text), last = at === steps.length - 1;
+    const line = (row, i) => (row.heading ? `<li class="part">${esc(row.text.slice(2))}</li>` : `<li class="${now.has(i) ? "now" : ""}">${esc(r.scaled?.[i] || row.text)}</li>`);
+    return `<div class="stove"><header><h1 id="dt">${esc(r.name)}${r.batches === 1 ? "" : `<span class="sub" style="display:block;font-weight:400;font-size:16px">Ingredients ${this._times(r.batches)}. The steps are written for the whole one.</span>`}</h1><button class="btn small" data-do="close">Stop cooking</button></header>
+      <div class="food ${all ? "all" : ""}"><h2>Ingredients</h2><ul>${r.rows.map(line).join("")}</ul></div>
+      <div class="now-step" aria-live="polite"><p class="sub">${step.head ? `${esc(step.head)}, step` : "Step"} ${at + 1} of ${steps.length}</p><p class="txt">${esc(step.text)}</p>${this._small() ? `<button class="linkish" style="justify-self:start;margin-top:12px" data-do="allfood">${all ? "Only what this step names" : "All the ingredients"}</button>` : ""}</div>
+      <footer><button class="btn" data-do="step" data-by="-1" ${at ? "" : "disabled"}>Back</button>${last ? (meal ? `<button class="btn go" data-do="cookdone">We cooked it</button>` : `<button class="btn go" data-do="close">Done</button>`) : `<button class="btn go" data-do="step" data-by="1">Next step</button>`}</footer></div>`;
+  }
+  _small() { return innerWidth <= 760; }
+  async do_step({ by }) {
+    const c = this.cook, to = c.at + Number(by);
+    if (to < 0 || to >= c.steps.length) return;
+    c.at = to;
+    await this._refresh();
+    for (const x of this.dialog.querySelectorAll(".now-step")) x.scrollTop = 0;
+    this.dialog.querySelector(".food .now")?.scrollIntoView({ block: "nearest" });
+    this.dialog.querySelector(`[data-do="step"][data-by="${by}"]:not(:disabled), footer .go`)?.focus({ preventScroll: true });
+  }
+  do_allfood() { this.cook.all = !this.cook.all; this._refresh(); }
+  async do_cookdone() {
+    const id = this.cook.meal, { ok } = await this.call("meal", { meal: id, action: "cooked", value: true });
+    if (!ok) return;
+    this._sleep();
+    this.dialog.className = "";
+    this.show(() => { const m = this.view.meals.find((x) => x.id === id); return m && `<div class="sheet"><h1 id="dt">How was it?</h1><p class="sub" style="margin:8px 0 6px">${esc(m.title)}</p><div class="acts">${RATINGS.map((x) => `<button class="btn ${m.rating === x ? "on" : ""}" data-do="ratecook" data-id="${id}" data-value="${x}">${x}</button>`).join("")}<button class="btn" data-do="close">Not now</button></div></div>`; });
+  }
+  async do_ratecook({ id, value }) { const { ok } = await this.call("meal", { meal: id, action: "rate", value }); if (ok) this.dialog.close(); }
+  /* Browsers let go of the lock whenever the page is hidden, so it's asked for again on the way back. */
+  async _wake() {
+    const again = async () => { if (document.visibilityState === "visible" && this.cook) try { this._lock = await navigator.wakeLock?.request("screen"); } catch { /* this browser won't, so the screen follows its own settings */ } };
+    if (!this._awake) { this._awake = again; document.addEventListener("visibilitychange", again); }
+    this._turn ||= (e) => { if (this.cook && this.dialog.open && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); this.do_step({ by: e.key === "ArrowRight" ? 1 : -1 }); } };
+    window.addEventListener("keydown", this._turn);
+    await again();
+  }
+  _sleep() {
+    this.cook = null;
+    this._lock?.release?.().catch(() => {}); this._lock = null;
+    if (this._awake) { document.removeEventListener("visibilitychange", this._awake); this._awake = null; }
+    if (this._turn) window.removeEventListener("keydown", this._turn);
+  }
+
+  /* What the store sells of one ingredient: its brand, and the sizes and prices on file. */
+  do_store({ id }) { this.form = null; this.dialog.className = ""; this.show(() => this._store(id)); }
+  async _store(id) {
+    const { ok, result } = await this.call("pantry");
+    const x = ok && result.find((i) => i.id === id);
+    if (!x) return null;
+    const own = this.view.settings.brand, low = (t) => t.toLowerCase(), unit = x.unit === "count" ? "each" : x.unit;
+    const each = (v) => (v < 0.1 ? `${num(v * 100)}¢` : dollars(v));
+    const brands = [...(x.brands.some((b) => low(b.brand) === low(own)) ? [] : [{ brand: own, sizes: [], per_unit: null }]), ...x.brands, ...(x.brands.some((b) => low(b.brand) === low(x.buys)) || low(x.buys) === low(own) ? [] : [{ brand: x.buys, sizes: [], per_unit: null }])];
+    brands.sort((a, b) => (low(b.brand) === low(own)) - (low(a.brand) === low(own)));
+    const others = brands.some((b) => low(b.brand) !== low(own) && b.sizes.length), wanted = x.brand_to_choose;
+    const row = (b) => { const on = low(b.brand) === low(x.buys); return `<button class="btn ${on ? "on" : ""}" aria-pressed="${on}" data-do="brand" data-id="${id}" data-brand="${esc(b.brand)}"><b style="font-weight:500">${esc(b.brand)}</b><span>${b.per_unit ? `${each(b.per_unit)} ${unit === "each" ? "each" : `per ${unit}`}, ` : ""}${b.sizes.length ? count(b.sizes.length, "size") : "no sizes on file"}</span></button>`; };
+    const sizes = (x.sizes || []).filter((z) => !z.gone).sort((a, b) => (low(b.brand) === low(x.buys)) - (low(a.brand) === low(x.buys)) || a.brand.localeCompare(b.brand) || (a.holds || 0) - (b.holds || 0));
+    const field = (z, k, label, value) => `<label>${label}<input class="field" type="number" inputmode="decimal" min="0" step="any" value="${value ?? ""}" data-set="storesize" data-id="${id}" data-size="${z.id}" data-k="${k}"></label>`;
+    return `<div class="sheet"><header><h1 id="dt">${esc(x.name)}</h1><button class="btn small" data-do="close">Close</button></header>
+      ${x.pinned ? `<div class="note"><p>You set this size yourself: ${esc(x.package)}. Prices and sizes from the store aren't used while it's set.</p><button class="btn small" data-do="unpin" data-id="${id}">Use what the store sells</button></div>` : ""}
+      <h2 style="margin-top:6px">Brand to buy</h2>
+      ${wanted && others ? `<p>These are the brands Duet found. Choose one and it's bought from now on.</p>` : ""}
+      <div class="brands">${brands.map(row).join("")}
+      ${wanted && !others ? `<div class="note" style="margin:0"><p>Duet will look for name brands the next time it looks up prices. They show up here to choose from.</p><button class="btn small" data-do="brand" data-id="${id}" data-brand="${esc(x.buys)}">Never mind</button></div>` : `<button class="btn" data-do="wantbrands" data-id="${id}"><b style="font-weight:500">${others ? "Look for more name brands" : "Brand name"}</b><span>Duet finds which ones there are</span></button>`}</div>
+      <div class="step"><input class="field" style="width:220px" maxlength="60" placeholder="Or type a brand" aria-label="Type a brand" data-set="ownbrand" data-id="${id}"></div>
+      <h2>Sizes on file</h2>${sizes.length ? `<ul class="sizes">${sizes.map((z) => `<li><div><b style="font-weight:500">${esc(z.product)}</b><p class="sub">${esc(z.brand)}, ${esc(z.size)}${z.by_weight ? `, ${dollars(z.price)} per lb` : ""}. Looked up ${shortDate(z.at)}${z.available === false ? ", sold out" : ""}${z.sale_price ? `. On sale for ${dollars(z.sale_price)}${z.coupon ? " with a coupon" : ""}${z.sale_ends ? ` until ${esc(z.sale_ends)}` : ""}` : ""}</p>${z.holds ? "" : `<p class="flag" style="color:var(--warn)">Fill in what it holds, or it can't be chosen.</p>`}</div>${field(z, "holds", unit === "each" ? "Holds" : `Holds, ${unit}`, z.holds && num(z.holds))}${field(z, "price", "Price", z.each?.toFixed(2))}<button class="linkish" data-do="dropsize" data-id="${id}" data-size="${z.id}">Remove</button></li>`).join("")}</ul>`
+        : `<p class="sub">None yet, so the list goes by “${esc(x.package || "no package")}”. Duet fills these in when it looks up prices.</p>
+      <div class="step"><label for="own">What one costs</label><input class="field" id="own" type="number" inputmode="decimal" min="0" step="any" value="${x.price ?? ""}" data-set="ownprice" data-id="${id}"></div>`}</div>`;
+  }
+  async do_brand({ id, brand }) { const { ok } = await this.call("set_brand", { ingredient: id, brand }); if (ok) this.toast(`Buying ${brand} from now on.`); }
+  async do_wantbrands({ id }) { const { ok } = await this.call("set_brand", { ingredient: id, choose: true }); if (ok) this.toast("Duet will look for them on its next run."); }
+  set_ownbrand({ id }, value) { if (value) this.do_brand({ id, brand: value }); }
+  set_ownprice({ id }, value) { this.call("edit_ingredient", { ingredient: id, changes: { price: value ? Number(value) : null } }); }
+  set_storesize({ id, size, k }, value) { if (value) this.call("edit_size", { ingredient: id, size, changes: { [k]: Number(value) } }); else this._refresh(); }
+  do_dropsize({ id, size }) { this.call("edit_size", { ingredient: id, size, changes: { remove: true } }); }
+  do_unpin({ id }) { this.call("edit_ingredient", { ingredient: id, changes: { pinned: false } }); }
 }
 
 class DinnersCard extends KitchenCard {
@@ -589,6 +741,7 @@ class DinnersCard extends KitchenCard {
     const isCurrent = v.week === v.shopping_week;
     const nights = new Set(picked.map((m) => m.day)).size;
     const opened = new Set([...this.page.querySelectorAll("details[open]")].map((d) => d.dataset.day));
+    this._note(v);
     this.page.innerHTML = `<div class="top"><h1>Dinners, ${shortDate(v.week)} to ${shortDate(addDays(v.week, 6))}</h1>
       <span class="sub">${nights === 7 ? "Every night is planned" : `${count(7 - nights, "night")} still open`}. Click a dinner to read it, hold and drag it to a day.</span>
       ${isCurrent && v.next_week_ideas ? `<button class="btn" data-do="week" data-week="${next}">Look at next week (${count(v.next_week_ideas, "idea")})</button>` : ""}
@@ -596,14 +749,30 @@ class DinnersCard extends KitchenCard {
       ${isCurrent && v.calendar_week >= next ? `<button class="btn go" data-do="newweek" data-week="${v.calendar_week}">Start the week of ${shortDate(v.calendar_week)}</button>` : isCurrent && v.shopping_week <= v.calendar_week ? `<button class="btn" data-do="newweek" data-week="${next}">Start next week</button>` : ""}</div>
       ${v.calendar.error ? `<div class="note warn"><p>${esc(v.calendar.error)}</p></div>` : ""}
       ${v.calendar.taken.length ? `<div class="note"><p>The family calendar already has a dinner on ${v.calendar.taken.map((t) => `${shortDate(t.date)} (${esc(t.title)})`).join(", ")}, so yours isn't shown there. Remove that one from the calendar to show yours.</p></div>` : ""}
+      ${this._tally(v.list.money, v.list.buy.length)}
       <div class="week">${DAYS.map((d, i) => this._day(d, addDays(v.week, i), live.filter((m) => m.day === d), opened.has(d))).join("")}</div>
       ${v.orders?.length ? `<details class="opts" data-day="orders" ${opened.has("orders") ? "open" : ""} style="margin-top:18px"><summary>What ${esc([...new Set(v.orders.map((o) => o.by))].join(" and "))} changed for you</summary><ul class="extra">${v.orders.map((o) => `<li><b style="font-weight:500">${esc(o.did)}</b><span class="sub" style="display:block">${esc(o.asked_by)}, ${new Date(o.at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: “${esc(o.words)}”</span></li>`).join("")}</ul></details>` : ""}`;
+  }
+  /* Remembers what the last change did to the total, for as long as it takes to read. */
+  _note(v) {
+    const total = v.list.money.total, seen = this._seen;
+    if (seen?.week === v.week && seen.priced && Math.abs(total - seen.total) >= 0.005) {
+      this._moved = total - seen.total;
+      clearTimeout(this._fade);
+      this._fade = setTimeout(() => { this._moved = null; this.shadowRoot.querySelector(".moved")?.remove(); }, 8000);
+    } else if (seen && seen.week !== v.week) this._moved = null;
+    this._seen = { week: v.week, total, priced: v.list.money.priced };
+  }
+  _tally(m, things) {
+    if (!m.priced) return "";
+    const off = [m.unpriced.length && `${count(m.unpriced.length, "thing has", "things have")} no price yet`, m.stale.length && `${count(m.stale.length, "price is", "prices are")} over ${this.view.settings.stale_days} days old`].filter(Boolean).join(", ");
+    return `<div class="tally" aria-live="polite"><b>${dollars(m.total)}</b>${this._moved ? `<span class="moved">${change(this._moved)}</span>` : ""}<span class="sub">for ${m.unpriced.length ? `${things - m.unpriced.length} of ${count(things, "thing")}` : count(things, "thing")} this week, at regular prices${off ? `. ${off}` : ""}</span></div>`;
   }
   _day(day, date, meals, open) {
     const v = this.view;
     const picked = meals.filter((m) => m.slot === "Confirmed" || m.slot === "Carry over");
     const options = meals.filter((m) => EFFORTS.includes(m.slot));
-    const list = options.map((m) => `<li><button class="option" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><span>${esc(m.slot)} effort${this._buying(m, true) ? `, ${this._buying(m, true).toLowerCase()}` : ""}</span></button></li>`).join("")
+    const list = options.map((m) => `<li><button class="option" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><span>${esc(m.slot)} effort${this._buying(m, true) ? `, ${this._buying(m, true).toLowerCase()}` : ""}${m.adds === null || !m.cost?.known ? "" : `, ${m.adds > 0.005 ? `adds ${dollars(m.adds)}` : "adds nothing to buy"}`}</span></button></li>`).join("")
       + (picked.some((m) => m.type === "Leftovers") ? "" : `<li><button class="option" data-do="leftovers" data-drag="leftovers" data-day="${day}"><b>Leftovers</b><span>Nothing to buy</span></button></li>`);
     return `<section class="day ${date === v.today ? "today" : ""}" data-drop="${day}"><h2>${LONG[day]}<span>${date === v.today ? "Today" : shortDate(date)}</span></h2>
       <div class="spot">${picked.map((m) => this._pick(m, date < v.today)).join("") || `<div class="empty">${v.meals.some((m) => EFFORTS.includes(m.slot)) ? "Drag a dinner here" : "Nothing planned. Open Recipes to add a dinner."}</div>`}</div>
@@ -611,9 +780,10 @@ class DinnersCard extends KitchenCard {
   }
   _pick(m, past) {
     const line = m.type === "Leftovers" ? "Nothing to buy" : m.cooked ? (m.rating ? `Cooked: ${m.rating.toLowerCase()}` : "Cooked") : past && m.slot === "Confirmed" ? "Did you cook it?" : m.slot === "Carry over" ? "Moving to next week"
-      : m.already_bought ? "Already bought" : !m.recipe ? "No recipe linked" : m.makes ? `Makes ${num(m.makes)}` : "Needs its servings filled in";
+      : m.already_bought ? "Already bought" : !m.recipe ? "No recipe linked" : m.makes ? `${this._part(m)}${num(m.makes)}${m.cost?.known ? `, about ${dollars(m.cost.total)}` : ""}` : "Needs its servings filled in";
     return `<button class="picked ${m.cooked ? "done" : m.slot === "Carry over" ? "carry" : ""}" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><i>${esc(line)}</i>${m.already_bought || m.cooked || !this._buying(m) ? "" : `<i>${this._buying(m)}</i>`}</button>`;
   }
+  _part(m) { const by = m.serves ? m.makes / m.serves : 1; return m.servings && by === 0.5 ? "Half, makes " : m.servings && by === 2 ? "Double, makes " : "Makes "; }
   do_week({ week }) { this.showWeek(week || null); }
   do_newweek({ week }) {
     this.show(() => {
@@ -635,9 +805,9 @@ class DinnersCard extends KitchenCard {
     this.show(async () => {
       const m = this.view.meals.find((x) => x.id === id);
       if (!m) return null;
-      const picked = m.slot === "Confirmed" || m.slot === "Carry over", plan = { above: picked ? this._tonight(m) : "", under: this._foot(m.day, picked, id) };
+      const picked = m.slot === "Confirmed" || m.slot === "Carry over", much = await this._much(m), plan = { above: picked ? this._tonight(m, much) : "", under: this._foot(m.day, picked, id), meal: picked && !m.cooked ? id : "", batches: m.makes && m.serves ? Math.round((m.makes / m.serves) * 1e4) / 1e4 : 1 };
       const why = m.why && !picked ? `<p style="margin-top:12px;max-width:70ch"><span class="sub">Why this one:</span> ${esc(m.why)}</p>` : "";
-      const html = m.recipe && m.type !== "Leftovers" ? await this._recipe(m.recipe, { ...plan, above: plan.above || why }) : null;
+      const html = m.recipe && m.type !== "Leftovers" ? await this._recipe(m.recipe, { ...plan, above: plan.above || why + much }) : null;
       return html || `<div class="sheet"><header><h1 id="dt">${esc(m.title)}</h1><button class="btn small" data-do="close">Close</button></header>${m.type === "Leftovers" ? `<p class="sub">Nothing to buy.</p>` : `<p class="sub">This one has no recipe linked.</p>`}${why}${plan.above}${plan.under}</div>`;
     });
   }
@@ -647,11 +817,33 @@ class DinnersCard extends KitchenCard {
   _foot(day, picked, id) {
     return `<div class="foot"><span class="sub">${picked ? "Move it to" : "Put it on"}</span><div class="days">${DAYS.map((d) => `<button class="btn ${picked && d === day ? "on" : ""}" data-do="place" data-id="${id}" data-day="${d}" ${picked && d === day ? "disabled" : ""} aria-label="${picked ? "Move it to" : "Put it on"} ${LONG[d]}">${d}</button>`).join("")}</div></div>`;
   }
-  _tonight(m) {
+  /* How much of the recipe to make, and what each choice does to the list. */
+  async _much(m) {
+    if (!m.recipe || m.already_bought || m.cooked || !m.serves || m.type === "Leftovers") return "";
+    const { ok, result } = await this.call("try_out", { week: this.view.week, meal: m.id });
+    if (!ok) return "";
+    const say = (b) => (b.on ? "" : result.known && Math.abs(b.cost) >= 0.005 ? change(b.cost) : b.packages ? `${count(Math.abs(b.packages), "package")} ${b.packages > 0 ? "more" : "fewer"}` : "the same packages");
+    const all = result.batches.map((b) => ({ ...b, on: (m.servings ?? null) === b.servings || (m.servings !== null && m.servings === b.makes) }));
+    return `<h2>How much to make</h2><div class="much">${all.map((b) => `<button class="btn ${b.on ? "on" : ""}" aria-pressed="${b.on}" data-do="batchof" data-id="${m.id}" data-servings="${b.servings ?? ""}"><b>${b.name}</b><span>Makes ${num(b.makes)}${b.on ? "" : `, ${say(b)}`}</span></button>`).join("")}</div>
+      <div class="step"><label class="sub" for="makes">Or another number of servings</label><input class="field" id="makes" type="number" inputmode="decimal" min="0" step="any" value="${all.some((b) => b.on) ? "" : m.makes ?? ""}" data-set="makes" data-id="${m.id}"></div>`;
+  }
+  do_batchof({ id, servings }) { this._act(id, "servings", servings ? Number(servings) : null); }
+  /* More than one dinner's worth: offer the first open night after it. */
+  _spare(m) {
+    const ours = this.view.settings.servings, nights = Math.floor((m.makes || 0) / ours + 1e-9) - 1;
+    if (nights < 1 || m.slot !== "Confirmed" || m.type === "Leftovers" || this.view.meals.some((x) => x.leftovers_of === m.id)) return "";
+    const day = DAYS.slice(DAYS.indexOf(m.day) + 1).find((d) => !this._on(d).length);
+    return `<p style="margin-top:14px">It makes ${num(m.makes)} and you eat about ${num(ours)}, so there's enough for ${count(nights, "more dinner")}.</p>${day ? `<button class="btn small" style="margin-top:8px" data-do="spare" data-id="${m.id}" data-day="${day}">Plan the leftovers for ${LONG[day]}</button>` : ""}`;
+  }
+  async do_spare({ id, day }) {
+    const { ok, result } = await this.call("place", { week: this.view.week, day, leftovers_of: id });
+    if (ok) this.toast(result.said, { label: "Undo", run: () => this._undo(result.undo) });
+  }
+  _tonight(m, much) {
     const id = m.id, cook = m.type !== "Leftovers";
     return `<div class="tonight"><h2>${m.slot === "Carry over" ? "Moving to next week" : `Planned for ${LONG[m.day]}`}</h2>${m.why ? `<p style="max-width:70ch">${esc(m.why)}</p>` : ""}
       ${cook && m.choices.length && !m.already_bought ? `<h2>What to buy for it</h2>${this._choose(m)}<p class="sub" style="margin-top:10px">The shopping list follows what you pick.</p>` : ""}
-      ${cook && !m.already_bought ? `<h2>Servings to make</h2><div class="step"><input class="field" type="number" inputmode="decimal" min="0" step="any" aria-label="Servings to make" value="${m.makes ?? ""}" data-set="makes" data-id="${id}">${m.servings ? `<button class="btn small" data-do="usual" data-id="${id}">Use the recipe's amount</button>` : `<span class="sub">Changing this changes the shopping list.</span>`}</div>` : ""}
+      ${much}${this._spare(m)}
       <div class="acts" style="margin-top:14px">${cook ? `<button class="btn ${m.cooked ? "on" : ""}" data-do="cooked" data-id="${id}" data-value="${m.cooked ? "" : "1"}">${m.cooked ? "Cooked. Undo" : "We cooked it"}</button>${m.cooked ? RATINGS.map((r) => `<button class="btn ${m.rating === r ? "on" : ""}" data-do="rate" data-id="${id}" data-value="${m.rating === r ? "" : r}">${r}</button>`).join("") : ""}` : ""}
       ${cook && !m.cooked ? (m.slot === "Carry over" ? `<button class="btn" data-do="keep" data-id="${id}">Keep it this week</button>` : `<button class="btn" data-do="carry" data-id="${id}">Move to next week</button>`) : ""}
       <button class="btn" data-do="putback" data-id="${id}">Take it off ${LONG[m.day]}</button></div></div>`;
@@ -699,6 +891,8 @@ class DinnersCard extends KitchenCard {
     this.strip.innerHTML = DAYS.map((d) => { const on = this._on(d); return `<div data-drop="${d}" class="${on.length ? "full" : ""}">${d}<span>${on.length ? "Planned" : "Open"}</span></div>`; }).join("");
     this.strip.classList.add("show");
     this._over();
+    // What each day would do to the total. It arrives a moment later, and the label picks it up.
+    if (this.view.list.money.priced) this.call("try_out", { week: this.view.week, ...(m ? { meal: m.id } : {}) }).then(({ ok, result }) => { if (ok && result.known && this.held === h) { h.days = result.days; this._over(); } });
   }
   _on(day) { return this.view.meals.filter((m) => m.day === day && m.id !== this.held?.id && (m.slot === "Confirmed" || m.slot === "Carry over")); }
   _drag(e) {
@@ -725,6 +919,7 @@ class DinnersCard extends KitchenCard {
     if (day) { hit.classList.add("over"); hit.querySelector(".spot")?.classList.add("over"); }
     const there = day ? this._on(day) : [], other = there.find((m) => h.picked || (m.slot === "Confirmed" && !m.added)) || null;
     h.ghost.lastElementChild.textContent = !day ? "Drop it on a day" : !other ? (there.length ? `${LONG[day]}, beside ${there[0].title}` : LONG[day]) : h.picked ? `${LONG[day]}, trades with ${other.title}` : `${LONG[day]}, instead of ${other.title}`;
+    if (day && h.days && !(h.picked && !other)) h.ghost.lastElementChild.append(document.createElement("br"), `${change(h.days[day])}${Math.abs(h.days[day]) >= 0.005 ? " this week" : ""}`);
     const w = h.ghost.offsetWidth, tall = h.ghost.offsetHeight, up = h.touch ? tall + 26 : -14;
     h.ghost.style.transform = `translate(${Math.max(6, Math.min(h.x + (h.touch ? -w / 2 : 14), innerWidth - w - 6))}px, ${Math.max(6, Math.min(h.y - up, innerHeight - tall - 6))}px)`;
   }
@@ -756,7 +951,6 @@ class DinnersCard extends KitchenCard {
   do_cooked({ id, value }) { this._act(id, "cooked", !!value); }
   do_over({ id }) { this._act(id, "carry_over"); }
   do_rate({ id, value }) { this._act(id, "rate", value || null); }
-  do_usual({ id }) { this._act(id, "servings", null); }
   set_makes({ id }, value) { if (value) this._act(id, "servings", Number(value)); }
   async do_carry({ id }) { const { ok } = await this._act(id, "carry_over"); if (ok) { this.dialog.close(); } }
   async do_putback({ id }) { const { ok } = await this._act(id, "put_back"); if (ok) this.dialog.close(); }
@@ -775,7 +969,7 @@ class GroceriesCard extends KitchenCard {
     this.page.innerHTML = `<div class="chips"><button class="btn ${this.extra ? "" : "on"}" data-do="which" aria-pressed="${!this.extra}">This week</button><button class="btn ${this.extra ? "on" : ""}" data-do="which" data-extra="1" aria-pressed="${this.extra}">Extra shopping${all ? ` (${all})` : ""}</button></div>
       <div class="top"><h1>${this.extra && !all ? "Extra shopping" : `${count(l.buy.length, "thing")} to buy for ${count(l.meals.length, this.extra ? "recipe" : "dinner")}`}</h1><span class="sub">${this.extra ? "Outside the week's plan" : `Week of ${shortDate(v.week)}`}</span>
       ${this.extra && !all ? "" : a && !stale ? `<button class="btn" data-do="withdraw">Take back approval</button>` : `<button class="btn go" data-do="approve" data-seen="${l.fingerprint}" ${l.problems.length || !l.buy.length ? "disabled" : ""}>${stale ? "Approve the changes" : "Approve this list"}</button>`}</div>
-      ${this.extra ? this._recipes(v) : ""}
+      ${this._money(l)}${this.extra ? this._recipes(v) : ""}
       ${l.problems.length ? `<div class="note bad"><h2>Fix ${l.problems.length === 1 ? "this" : "these"} before approving</h2><ul>${l.problems.map((p) => `<li><b>${esc(p.title)}</b>${some(p)}: ${esc(p.text)}${p.recipe ? ` <button class="linkish" data-do="recipe" data-id="${p.recipe}">Open the recipe</button>` : ""}</li>`).join("")}</ul></div>` : ""}
       ${l.notices.length ? `<div class="note warn"><h2>Check before you shop</h2><ul>${l.notices.map((x) => `<li><b>${esc(x.title)}</b>${some(x)}: ${esc([x.review && `${x.review.by} ${x.review.new ? "added" : "changed"} this recipe and nobody has checked it yet.`, x.missing.length && `${x.missing.join("; ")} ${x.missing.length === 1 ? "isn't" : "aren't"} on this list.`, ...x.amounts].filter(Boolean).join(" "))} <button class="linkish" data-do="recipe" data-id="${x.recipe}">Open the recipe</button></li>`).join("")}</ul></div>` : ""}
       ${a ? (stale ? `<div class="note warn"><h2>Changed since ${esc(a.by)} approved it ${when}</h2><ul>${a.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note"><h2>Approved by ${esc(a.by)}, ${when}</h2>${a.words ? `<p>“${esc(a.words)}”</p>` : ""}</div>`) : ""}
@@ -784,6 +978,13 @@ class GroceriesCard extends KitchenCard {
       ${staples.length || rest.length ? `<h2 class="sec" style="margin-top:12px">Already in the house?</h2><p class="sub" style="padding:8px 0">${this.extra ? "These recipes" : "These dinners"} also use the things below. Untick anything you're out of and it goes on the list.${this.extra ? " These ticks are separate from the week's." : ""}</p>
       <div class="aisles"><ul>${[...rest, ...staples].map((x) => this._item(x)).join("")}</ul></div>` : ""}`;
   }
+  _money(l) {
+    const m = l.money;
+    if (!l.buy.length) return "";
+    if (!m.priced) return `<p class="sub" style="margin:-8px 0 18px">No prices yet. Duet fills them in when it looks up the store, or open something below to add one.</p>`;
+    const off = [m.unpriced.length && `${count(m.unpriced.length, "thing has", "things have")} no price yet`, m.stale.length && `${count(m.stale.length, "price is", "prices are")} over ${this.view.settings.stale_days} days old`].filter(Boolean).join(", ");
+    return `<div class="tally"><b>${dollars(m.total)}</b><span class="sub">at regular prices${m.oldest ? `, the oldest from ${shortDate(m.oldest)}` : ""}${off ? `. ${off}` : ""}</span></div>`;
+  }
   _cart(c) {
     const when = new Date(c.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
     const off = c.lines.filter((x) => x.status !== "ok"), sizes = c.lines.filter((x) => x.learn && !x.learned && !off.includes(x));
@@ -791,7 +992,7 @@ class GroceriesCard extends KitchenCard {
     const keep = (x) => x.learn && !x.learned ? `<button class="linkish" data-do="learn" data-id="${x.ingredient}">Use this size from next week on</button>` : "";
     const row = (x) => `<li><b>${esc(x.name)}</b>: ${esc(x.text)}${x.got ? `<p class="sub">In the cart: ${esc(x.got)}. List: ${esc(x.asked)}.</p>` : `<p class="sub">List: ${esc(x.asked)}.</p>`}${x.note ? `<p class="sub">${esc(c.by)}: ${esc(x.note)}</p>` : ""}${keep(x)}</li>`;
     return `<div class="note cart ${off.length || c.extras.length ? "warn" : ""}"><h2>${off.length ? `${count(off.length, "thing")} in the store cart to look at` : c.extras.length ? "The store cart covers the list, with something extra" : "The store cart covers the whole list"}</h2>
-      <p class="sub">${esc(c.by)} reported the cart ${when}. ${c.lines.length - off.length} of ${c.lines.length} match.</p>
+      <p class="sub">${esc(c.by)} reported the cart ${when}. ${c.lines.length - off.length} of ${c.lines.length} match.${c.total ? ` It comes to ${dollars(c.total)}${c.without_price ? `, without ${count(c.without_price, "thing")} that had no price` : ""}.` : ""}</p>
       ${off.length ? `<ul>${off.map(row).join("")}</ul>` : ""}
       ${c.extras.length ? `<p style="margin-top:10px">Not on the list: ${esc(c.extras.map((x) => x.got).join("; "))}</p>` : ""}
       ${sizes.length ? `<details class="opts"><summary>${count(sizes.length, "package is", "packages are")} a different size than the list expected</summary><ul>${sizes.map((x) => `<li><b>${esc(x.name)}</b>: ${esc(x.learn.package)}, the list expected ${esc(x.asked.replace(/^[^×]*× /, ""))}. ${keep(x)}</li>`).join("")}</ul></details>` : ""}</div>`;
@@ -802,12 +1003,13 @@ class GroceriesCard extends KitchenCard {
     const open = this.expanded.has(x.ingredient);
     const need = amount(x.need, x.unit);
     return `<li class="item"><button class="tick" data-do="have" data-id="${x.ingredient}" data-value="${x.have_it ? "" : "1"}" aria-pressed="${x.have_it || covered}" aria-label="${esc(x.name)} is in the house" ${covered ? "disabled" : ""}></button>
-      <button class="what" data-do="expand" data-id="${x.ingredient}" aria-expanded="${open}"><b>${esc(x.name)}</b>${x.packages && !x.have_it ? `<span class="buy"><b>${x.packages}</b> × ${esc(x.package)}</span>` : ""}
+      <button class="what" data-do="expand" data-id="${x.ingredient}" aria-expanded="${open}">${x.packages && !x.have_it && x.cost !== null ? `<span class="cost">${dollars(x.cost)}</span>` : ""}<b>${esc(x.name)}</b>${x.packages && !x.have_it ? `<span class="buy">${(x.products?.length ? x.products.map((p) => [p.count, p.size]) : [[x.packages, x.package]]).map(([n, size]) => /^each$/i.test(size) ? `<b>${n}</b> each` : `<b>${n}</b> × ${esc(size)}`).join(" and ")}${x.brand && x.brand.toLowerCase() !== this.view.settings.brand.toLowerCase() ? `, ${esc(x.brand)}` : ""}</span>` : ""}
       <span class="sub">${x.have_it ? `Need ${need}` : covered ? `Need ${need}, you have ${amount(x.on_hand, x.unit)}` : `Need ${need}${x.on_hand ? `, have ${amount(x.on_hand, x.unit)}` : ""}${x.left > 0 ? `, ${amount(x.left, x.unit)} left over` : ", uses it all"}`}</span>${x.forms ? `<span class="sub">In one piece, for ${esc(x.forms.map((f) => `${amount(f.need, x.unit)}${/^(block|wedge)$/.test(f.form) ? "" : ` ${f.form}`}`).join(" and "))}</span>` : ""}</button>
       ${open ? `<div class="detail"><ul>${x.uses.map((u) => `<li>${u.day ? `${LONG[u.day]}, ` : ""}${esc(u.title)}: ${amount(u.qty, x.unit)}${u.as_written ? ` <span class="sub">(recipe says “${esc(u.as_written)}”${u.share < 1 ? `, and you're buying ${u.share === 0.5 ? "half" : "part"} of it` : ""})</span>` : ""}</li>`).join("")}</ul>
       <div class="step"><label for="h${x.ingredient}">On hand</label><input class="field" id="h${x.ingredient}" type="number" inputmode="decimal" min="0" step="any" value="${(x.forms ? x.own_on_hand : x.on_hand) ?? ""}" data-set="onhand" data-id="${x.ingredient}"><span class="sub">${esc(x.unit === "count" ? "" : x.unit)}</span></div>
-      <div class="step"><label for="p${x.ingredient}">One package holds</label><input class="field" id="p${x.ingredient}" type="number" inputmode="decimal" min="0" step="any" value="${x.package_size}" data-set="size" data-id="${x.ingredient}"><span class="sub">${esc(x.unit === "count" ? "" : x.unit)}</span></div>
-      ${x.size_checked ? `<p class="sub" style="margin-top:8px">Package size checked against the store.</p>` : `<button class="linkish" data-do="sizeok" data-id="${x.ingredient}">This size is a guess. Mark it as right</button>`}</div>` : ""}</li>`;
+      ${x.products?.length ? `<p style="margin-top:12px">${esc(x.products.map((p) => p.product).filter((p, i, all) => all.indexOf(p) === i).join(" and "))}</p>${x.why ? `<p class="sub">${esc(x.why)}</p>` : ""}${x.priced_at ? `<p class="sub">Price from ${shortDate(x.priced_at)}.</p>` : ""}` : `<div class="step"><label for="p${x.ingredient}">One package holds</label><input class="field" id="p${x.ingredient}" type="number" inputmode="decimal" min="0" step="any" value="${x.package_size}" data-set="size" data-id="${x.ingredient}"><span class="sub">${esc(x.unit === "count" ? "" : x.unit)}</span></div>
+      ${x.size_checked ? `<p class="sub" style="margin-top:8px">Package size checked against the store.</p>` : `<button class="linkish" data-do="sizeok" data-id="${x.ingredient}">This size is a guess. Mark it as right</button>`}`}
+      <div><button class="btn small" style="margin-top:10px" data-do="store" data-id="${x.ingredient}">Brand, sizes and price</button></div></div>` : ""}</li>`;
   }
   do_expand({ id }) { this.expanded.has(id) ? this.expanded.delete(id) : this.expanded.add(id); this.draw(); }
   _recipes(v) {
@@ -855,7 +1057,7 @@ class RecipesCard extends KitchenCard {
     // A search looks everywhere, whatever meal is chosen.
     const found = this.view.recipes.filter((r) => (words.length || !f.meal || r.meal_types.includes(f.meal)) && (!f.tier || r.tier === f.tier) && (!f.effort || r.effort === f.effort)
       && words.every((w) => (r.name + " " + (r.protein || "") + " " + r.items.join(" ")).toLowerCase().includes(w)));
-    this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry ${r.photo ? "pic" : ""}" data-do="recipe" data-id="${r.id}"><div><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0]].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.missing ? `<span class="flag"> ${count(r.missing, "ingredient")} to add</span>` : ""}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</div>${this._img(r.photo, "256x256")}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
+    this.page.querySelector("#book").innerHTML = found.length ? `<p class="sub" style="margin-bottom:6px">${count(found.length, "recipe")}</p><ul class="book">${found.map((r) => `<li><button class="entry ${r.photo ? "pic" : ""}" data-do="recipe" data-id="${r.id}"><div><b>${esc(r.name)}</b><span>${esc([r.effort && `${r.effort} effort`, r.total_time && !/^not listed/i.test(r.total_time) && r.total_time.split(" (")[0], r.cost?.known && `about ${dollars(r.cost.total)}`].filter(Boolean).join(", "))}</span>${r.servings ? "" : `<span class="flag"> Needs its servings filled in</span>`}${r.missing ? `<span class="flag"> ${count(r.missing, "ingredient")} to add</span>` : ""}${r.warnings ? `<span class="flag"> ${count(r.warnings, "amount")} to check</span>` : ""}</div>${this._img(r.photo, "256x256")}</button></li>`).join("")}</ul>` : `<p class="sub">Nothing matches. Clear a filter or try another word.</p>`;
     this.page.querySelector("#save")?.remove();
     if (this.view.admin) this.page.insertAdjacentHTML("beforeend", `<div class="acts" id="save"><button class="btn small" data-do="save">Save a copy of everything</button><button class="btn small" data-do="pickfile">Add recipe text from a file</button><input type="file" accept=".json,application/json" hidden data-file></div>`);
   }
@@ -873,4 +1075,4 @@ for (const [tag, cls, name, description] of CARDS) {
   if (!window.customCards.some((c) => c.type === tag)) window.customCards.push({ type: tag, name, description });
 }
 
-export { AISLES, DAYS, DinnersCard, EFFORTS, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, esc, link, num, shortDate };
+export { AISLES, DAYS, DinnersCard, EFFORTS, dollars, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, esc, link, num, shortDate };

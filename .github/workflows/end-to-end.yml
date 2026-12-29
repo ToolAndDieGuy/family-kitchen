@@ -1,0 +1,33 @@
+name: End to end
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  house:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TZ: America/Detroit
+      NO_PROXY: localhost,127.0.0.1
+      FAMILY_KITCHEN_SHOTS: ${{ github.workspace }}/shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install "homeassistant==2026.12.3" pyyaml aiohttp playwright && playwright install --with-deps chromium
+      - run: bash tests/e2e/start.sh
+      - run: python tests/e2e/prices_and_entities.py
+      - run: python tests/e2e/reminders.py
+      - run: python tests/e2e/pages.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots and log
+          path: |
+            shots
+            /tmp/family_kitchen_test/hass.log

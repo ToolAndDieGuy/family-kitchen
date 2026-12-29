@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import photos, quantity, rules
+from . import photos, products, quantity, rules
 from .const import DOMAIN
 from .rules import Data
 
@@ -31,11 +31,11 @@ RECIPE_FIELDS = {
 }  # fmt: skip
 INGREDIENT_FIELDS = {
     "id", "name", "category", "unit", "package", "package_size", "on_hand", "had", "have_it", "staple",
-    "size_checked", "keeps", "price", "notes", "first_time",
+    "size_checked", "keeps", "price", "price_at", "notes", "first_time", "brand", "brand_to_choose", "sizes", "research", "pinned", "edited_at", "added",
 }  # fmt: skip
 MEAL_FIELDS = {
     "id", "week", "day", "slot", "type", "title", "recipe", "servings", "already_bought", "carried", "cooked",
-    "rating", "why", "added", "option", "moved_to", "by", "picks",
+    "rating", "why", "added", "option", "moved_to", "by", "picks", "leftovers_of",
 }  # fmt: skip
 
 
@@ -44,7 +44,7 @@ class KitchenError(HomeAssistantError):
 
 
 def _empty(week: str) -> Data:
-    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}, "carts": {}, "sizes": {}, "extra": _no_extra(), "trash": [], "orders": []}
+    return {"recipes": {}, "ingredients": {}, "meals": {}, "approvals": {}, "shopping_week": week, "calendar": {}, "carts": {}, "sizes": {}, "extra": _no_extra(), "trash": [], "orders": [], "settings": {}}
 
 
 def _no_extra(past: list[Data] | None = None) -> Data:
@@ -69,6 +69,9 @@ class Kitchen:
         self.closed = False
         # The latest changes people made, for taking one back. Not saved: a restart settles them.
         self.undo: dict[str, Data] = {}
+        self._costs: dict[str, Data] | None = None
+        self._watchers: list[Callable[[str, Data], None]] = []
+        self._news: list[tuple[str, Data]] = []
         # Set by the calendar bridge, shown on the Dinners page.
         self.calendar_status: Data = {"on": False, "taken": [], "error": None}
 
@@ -102,8 +105,35 @@ class Kitchen:
         return lambda: self._listeners.remove(listener)
 
     @callback
+    def async_watch(self, watcher: Callable[[str, Data], None]) -> Callable[[], None]:
+        """Call the watcher when something happens worth an automation, such as a list being approved."""
+        self._watchers.append(watcher)
+        return lambda: self._watchers.remove(watcher)
+
+    @callback
+    def tell(self, what: str, about: Data) -> None:
+        """Say that something happened, once everything that goes with it is done."""
+        if not self._news:
+            self.hass.loop.call_soon(self._spread)
+        self._news.append((what, about))
+
+    @callback
+    def take_back(self) -> None:
+        """Forget what was about to be said, because it was undone."""
+        self._news.clear()
+
+    @callback
+    def _spread(self) -> None:
+        news, self._news = self._news, []
+        for what, about in news:
+            for watcher in list(self._watchers):
+                watcher(what, about)
+
+    @callback
     def changed(self, recipes: bool = False) -> None:
         self._add_blocks()
+        self._name_leftovers()
+        self._costs = None
         if recipes:
             self._warnings = None
         self._store.async_delay_save(lambda: self.data, SAVE_DELAY)
@@ -120,6 +150,31 @@ class Kitchen:
                 "have_it": False, "staple": False, "size_checked": False, "keeps": "A few weeks", "price": None, "notes": "Bought when dinners need this cheese in more than one form.",
             }  # fmt: skip
         return bool(names)
+
+    def _name_leftovers(self) -> None:
+        """A leftovers night says whose leftovers, for as long as that dinner is on the plan."""
+        meals = self.data["meals"]
+        for meal in meals.values():
+            if key := meal.get("leftovers_of"):
+                of = meals.get(key)
+                if of and of["slot"] == rules.CONFIRMED and of["week"] == meal["week"]:
+                    recipe = self.data["recipes"].get(of.get("recipe") or "")
+                    meal["title"] = f"Leftovers: {recipe['name'] if recipe else of['title']}"
+                else:
+                    meal.update(leftovers_of=None, title="Leftovers")
+
+    @staticmethod
+    def today() -> str:
+        """The date in the house's time zone."""
+        return dt_util.now().date().isoformat()
+
+    @property
+    def costs(self) -> dict[str, Data]:
+        """What each recipe's food costs, for the recipes with any price (kept until something changes)."""
+        if self._costs is None:
+            found = {key: rules.recipe_cost(self.data, recipe) for key, recipe in self.data["recipes"].items()}
+            self._costs = {key: cost for key, cost in found.items() if cost}
+        return self._costs
 
     @callback
     def async_set_calendar(self, sent: Data, status: Data) -> None:
@@ -148,13 +203,16 @@ class Kitchen:
         warnings = self.warnings
         missing = {key: found for key, recipe in self.data["recipes"].items() if (found := rules.missing_lines(self.data, recipe))}
         extra = self.data["extra"]
+        ours = products.setting(self.data, "servings")
+        view = self.list_view(week, missing)
         return {
-            **self.list_view(week, missing),
+            **view,
+            "settings": {key: products.setting(self.data, key) for key in products.SETTINGS},
             "week": week,
             "extra": {
                 **self.list_view(rules.EXTRA, missing),
                 "recipes": [
-                    {**meal, "makes": rules.servings_to_make(meal, recipe), "choices": rules.choices(recipe, meal["picks"])}
+                    {**meal, "makes": rules.servings_to_make(meal, recipe, ours), "choices": rules.choices(recipe, meal["picks"])}
                     for meal in rules.extra_meals(self.data)
                     for recipe in [self.data["recipes"].get(meal["recipe"])]
                 ],
@@ -164,7 +222,7 @@ class Kitchen:
             "calendar_week": self.this_week(),
             "today": dt_util.now().date().isoformat(),
             "meals": [
-                {**meal, "effort": self.data["recipes"].get(meal.get("recipe") or "", {}).get("effort"), "photo": self.data["recipes"].get(meal.get("recipe") or "", {}).get("photo"), "makes": rules.servings_to_make(meal, self.data["recipes"].get(meal.get("recipe") or "")), "choices": rules.choices(self.data["recipes"].get(meal.get("recipe") or ""), meal.get("picks"))}
+                self._meal_view(meal, view["list"]["money"]["total"], ours)
                 for meal in sorted(self.data["meals"].values(), key=rules.meal_order)
                 if meal["week"] == week
             ],
@@ -179,17 +237,65 @@ class Kitchen:
                     "warnings": len(warnings.get(recipe["id"], [])),
                     "missing": len(missing.get(recipe["id"], [])),
                     "history": past.get(recipe["id"]),
+                    "cost": self.costs.get(recipe["id"]),
                     "review": {key: recipe["review"][key] for key in ("by", "new")} if recipe.get("review") else None,
                 }
                 for recipe in sorted(self.data["recipes"].values(), key=lambda recipe: recipe["name"].lower())
             ],
         }  # fmt: skip
 
+    def _meal_view(self, meal: Data, total: float, ours: float) -> Data:
+        """A dinner with everything its card shows."""
+        recipe = self.data["recipes"].get(meal.get("recipe") or "")
+        out = {
+            **meal, "effort": (recipe or {}).get("effort"), "photo": (recipe or {}).get("photo"), "makes": rules.servings_to_make(meal, recipe, ours),
+            "serves": (recipe or {}).get("servings"), "usual": rules.servings_to_make({**meal, "servings": None}, recipe, ours), "choices": rules.choices(recipe, meal.get("picks")), "cost": None, "adds": None,
+        }  # fmt: skip
+        if recipe and self.costs.get(recipe["id"]):
+            out["cost"] = rules.recipe_cost(self.data, recipe, rules.batches_of(self.data, meal) or 1, meal.get("picks"))
+            if meal["slot"] in rules.EFFORTS:
+                # What the week's list would come to with this one on it as well. Packages are shared, so this isn't its own cost.
+                trial = rules.with_changes(self.data, lambda copy: copy["meals"][meal["id"]].update(slot=rules.CONFIRMED))
+                out["adds"] = round(rules.list_total(trial, meal["week"]) - total, 2)
+        return out
+
+    def try_out(self, meal_id: str | None, week: str) -> Data:
+        """What the week would come to with a dinner on each day, and with half or double of it."""
+        now = rules.shopping_list(self.data, week)
+        total = round(sum(line["cost"] or 0 for line in now["buy"]), 2)
+        days: Data = {}
+        for day in rules.DAYS:
+
+            def put(copy: Data, day: str = day) -> None:
+                if meal_id is None:
+                    copy["meals"]["leftovers"] = {"id": "leftovers", "week": week, "day": day, "slot": rules.CONFIRMED, "type": rules.LEFTOVERS, "title": "Leftovers", "recipe": None}
+                    rules.confirm(copy, "leftovers")
+                else:
+                    rules.place(copy, meal_id, day)
+
+            days[day] = round(rules.list_total(rules.with_changes(self.data, put), week) - total, 2)
+        out: Data = {"total": total, "known": any(line["cost"] for line in now["buy"]) or any(days.values()), "days": days, "batches": []}
+        meal = self._meal(meal_id) if meal_id else None
+        recipe = self.data["recipes"].get(meal.get("recipe") or "") if meal else None
+        if meal and recipe and recipe.get("servings") and not meal.get("already_bought"):
+
+            def result(servings: float | None) -> tuple[int, float]:
+                trial = rules.with_changes(self.data, lambda copy: copy["meals"][meal["id"]].update(slot=rules.CONFIRMED, servings=servings))
+                buy = rules.shopping_list(trial, week)["buy"]
+                return sum(line["packages"] for line in buy), round(sum(line["cost"] or 0 for line in buy), 2)
+
+            packages, cost = result(meal.get("servings"))
+            for choice in rules.batch_choices(recipe, products.setting(self.data, "servings")):
+                more, dearer = result(choice["servings"])
+                out["batches"].append({**choice, "packages": more - packages, "cost": round(dearer - cost, 2)})
+        return out
+
     def list_view(self, week: str, missing: dict[str, list[str]] | None = None) -> Data:
         """One shopping list, with what to check, its approval and its cart."""
         if missing is None:
             missing = {key: found for key, recipe in self.data["recipes"].items() if (found := rules.missing_lines(self.data, recipe))}
         current = rules.shopping_list(self.data, week)
+        current["money"] = products.money(self.data, current["buy"], self.today())
         approval = self.data["approvals"].get(week)
         warnings = self.warnings
         current["notices"] = [
@@ -210,8 +316,8 @@ class Kitchen:
         lines = [{**line, "learned": line["ingredient"] in self.data["sizes"]} for line in report["lines"]]
         return {**report, "lines": lines, "old": week not in self.data["approvals"] or current["fingerprint"] != report["fingerprint"]}
 
-    def recipe(self, recipe_id: str) -> Data:
-        """One recipe in full."""
+    def recipe(self, recipe_id: str, batches: float = 1) -> Data:
+        """One recipe in full. For more or less of it, the ingredient list is also given in those amounts."""
         recipe = self._recipe(recipe_id)
         lines = []
         for line in recipe["lines"]:
@@ -219,7 +325,9 @@ class Kitchen:
             lines.append({**line, "name": item.get("name"), "unit": item.get("unit"), "staple": item.get("staple")})
         everything = list(self.data["ingredients"].values())
         missing = [{"text": text, **quantity.suggest(text, everything)} for text in rules.missing_lines(self.data, recipe)]
-        return {**recipe, "lines": lines, "choices": rules.choices(recipe), "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id), **rules.rows(self.data, recipe)}
+        return {**recipe, "lines": lines, "choices": rules.choices(recipe), "missing": missing, "warnings": self.warnings.get(recipe_id, []), "history": rules.history(self.data).get(recipe_id), **rules.rows(self.data, recipe),
+            "minutes": quantity.minutes(recipe.get("total_time")), "cost": rules.recipe_cost(self.data, recipe, batches), "batches": batches,
+            "scaled": [quantity.rescale(text, batches) for text in recipe.get("written") or []] if batches != 1 else None}
 
     def _recipe(self, recipe_id: str) -> Data:
         if (recipe := self.data["recipes"].get(recipe_id)) is None:
@@ -241,6 +349,7 @@ class Kitchen:
         meal = self._meal(meal_id)
         if action == "confirm":
             rules.confirm(self.data, meal_id)
+            self.tell("dinner_picked", {"dinner": meal["title"], "week": meal["week"], "day": meal["day"]})
         elif action == "put_back":
             if meal.get("added"):
                 del self.data["meals"][meal_id]
@@ -254,6 +363,8 @@ class Kitchen:
             meal["servings"] = _positive(value, "Servings") if value is not None else None
         elif action == "cooked":
             meal["cooked"] = bool(value)
+            if value:
+                self.tell("dinner_cooked", {"dinner": meal["title"], "week": meal["week"], "day": meal["day"]})
         elif action == "rate":
             if value is not None and value not in rules.RATINGS:
                 raise KitchenError("That isn't one of the ratings.")
@@ -279,15 +390,20 @@ class Kitchen:
         meal["picks"] = [*others, *(f"{found['group']}: {option}" for option in dict.fromkeys(value["options"]))]
 
     @callback
-    def add_meal(self, week: str, day: str, recipe_id: str | None) -> str:
+    def add_meal(self, week: str, day: str, recipe_id: str | None, leftovers_of: str | None = None) -> str:
         """Put a recipe on a day as a picked dinner, or a leftovers night when there is no recipe."""
+        if leftovers_of is not None and (recipe_id or self._meal(leftovers_of)["week"] != week):
+            raise KitchenError("Leftovers have to be from a dinner in the same week.")
         recipe = self._recipe(recipe_id) if recipe_id else None
         key = _new_id()
         self.data["meals"][key] = {
             "id": key, "week": week, "day": day, "slot": rules.CONFIRMED, "added": bool(recipe),
             "type": "Cook" if recipe else rules.LEFTOVERS, "title": recipe["name"] if recipe else "Leftovers",
             "recipe": recipe_id, "servings": None, "already_bought": False, "cooked": False, "rating": None, "why": None,
+            **({"leftovers_of": leftovers_of} if leftovers_of else {}),
         }  # fmt: skip
+        if recipe:
+            self.tell("dinner_picked", {"dinner": recipe["name"], "week": week, "day": day})
         if recipe is None:
             # Leftovers replace the picked dinner. A recipe is added beside it.
             rules.confirm(self.data, key)
@@ -304,9 +420,11 @@ class Kitchen:
         # Package sizes learned from the last cart. Changing them mid-week would undo the approval.
         for key, size in self.data["sizes"].items():
             if key in self.data["ingredients"]:
-                self.data["ingredients"][key].update(size, size_checked=True)
+                # Someone chose this package, so it goes before the sizes on file.
+                self.data["ingredients"][key].update(size, size_checked=True, pinned=bool(self.data["ingredients"][key].get("sizes")))
         self.data["sizes"] = {}
         self.changed()
+        self.tell("week_started", {"week": week, "carried_over": moved})
         return moved
 
     # The list
@@ -324,6 +442,13 @@ class Kitchen:
                 changes["package"] = f"package of {size:g}{unit}"
         if changes.get("on_hand") is not None and not (math.isfinite(changes["on_hand"]) and changes["on_hand"] >= 0):
             raise KitchenError("The amount on hand can't be less than nothing.")
+        if changes.keys() & {"package", "package_size", "pinned"}:
+            # A person's own size goes before what the store page said, and has to be approved again.
+            item["edited_at"] = dt_util.utcnow().isoformat()
+            if "package_size" in changes and products.on_sale_here(self.data, item):
+                changes.setdefault("pinned", True)
+        if "price" in changes:
+            changes["price_at"] = self.today() if changes["price"] is not None else None
         item.update(changes)
         if changes.get("have_it"):
             item.pop("first_time", None)
@@ -341,12 +466,88 @@ class Kitchen:
             raise KitchenError("There is nothing to buy.")
         self.data["approvals"][week] = {"by": by, "at": dt_util.utcnow().isoformat(), "list": copy.deepcopy(current)}
         self.changed()
+        self.tell("list_approved", {"week": week, "by": by, "things": len(current["buy"]), "total": round(sum(line["cost"] or 0 for line in current["buy"]), 2)})
 
     @callback
     def withdraw(self, week: str) -> None:
         """Take an approval back."""
         self.data["approvals"].pop(week, None)
         self.changed()
+
+    # What the store sells
+
+    def _item(self, ingredient_id: str) -> Data:
+        if (item := self.data["ingredients"].get(ingredient_id)) is None:
+            raise KitchenError("That ingredient is no longer here.")
+        return item
+
+    @callback
+    def set_brand(self, ingredient_id: str, brand: str | None, choose: bool = False) -> None:
+        """Buy an ingredient in this brand from now on, or ask for the brands there are. No brand goes back to the usual one."""
+        item = self._item(ingredient_id)
+        if choose:
+            item["brand_to_choose"] = True
+        else:
+            brand = products.tidy(brand) or None
+            known = next((size["brand"] for size in item.get("sizes") or [] if products.same(size["brand"], brand)), brand)
+            item["brand"] = None if products.same(known, products.setting(self.data, "brand")) else known
+            item.pop("brand_to_choose", None)
+            item.pop("pinned", None)
+            item["edited_at"] = dt_util.utcnow().isoformat()
+        self.changed()
+
+    @callback
+    def edit_size(self, ingredient_id: str, size_id: str, changes: Data) -> None:
+        """Correct one size on file: how much it holds, its price, or that it's gone."""
+        item = self._item(ingredient_id)
+        size = next((size for size in item.get("sizes") or [] if size["id"] == size_id), None)
+        if size is None:
+            raise KitchenError("That size is no longer on file.")
+        if changes.get("remove"):
+            item["sizes"].remove(size)
+        if changes.get("holds") is not None:
+            size.update(holds=_positive(changes["holds"], "What it holds"), by_hand=True)
+        if changes.get("price") is not None:
+            size.update(price=_positive(changes["price"], "The price"), by_weight=False, at=self.today(), source="person")
+            size.setdefault("history", []).append({"at": self.today(), "price": size["price"]})
+        products.read_size(item, size)
+        item["edited_at"] = dt_util.utcnow().isoformat()
+        self.changed()
+
+    @callback
+    def set_settings(self, changes: Data) -> None:
+        """Change what the whole kitchen goes by."""
+        for key in ("servings", "stale_days"):
+            if key in changes:
+                _positive(changes[key], {"servings": "Servings", "stale_days": "The number of days"}[key])
+        if "brand" in changes:
+            changes["brand"] = products.tidy(changes["brand"]) or products.STORE_BRAND
+        # Only what changes the list has to be approved again.
+        if any(changes.get(key, products.setting(self.data, key)) != products.setting(self.data, key) for key in ("brand",)):
+            changes["edited_at"] = dt_util.utcnow().isoformat()
+        self.data["settings"] = {**self.data["settings"], **changes}
+        self.changed()
+
+    @callback
+    def load_research(self, text: str) -> Data:
+        """Load a price or brand file an AI app kept while there were no tools for it."""
+        kind, rows, bad = products.read_files(text)
+        if not rows:
+            raise KitchenError("There is nothing in that file that can be read. It has to be meijer-research.csv or brand-choices.csv.")
+        names = {products.tidy(item["name"]).lower(): item for item in self.data["ingredients"].values()}
+        done = 0
+        unread: list[str] = []
+        for row in rows:
+            if (item := names.get(row["ingredient"].lower())) is None:
+                bad.append(f"No ingredient is called “{row['ingredient']}”")
+                continue
+            done += 1
+            if kind == "brands":
+                self.set_brand(item["id"], row["brand"])
+            elif not products.researched(item) or products.researched(item) <= row["at"]:
+                unread += products.record(self.data, item, [row], row["at"], row["store"], "research")["unread"]
+        self.changed()
+        return {"kind": kind, "rows": done, "skipped": list(dict.fromkeys(bad))[:20], "unread": unread[:20]}
 
     # Shopping outside the plan
 
@@ -402,7 +603,7 @@ class Kitchen:
         run = {
             "id": _new_id(), "at": dt_util.utcnow().isoformat(), "bought": [f"{line['name']}: {line['packages']} × {line['package']}" for line in bought],
             "recipes": [
-                {"recipe": meal["recipe"], "title": meal["title"], "servings": rules.servings_to_make(meal, self.data["recipes"].get(meal["recipe"])), "picks": meal["picks"] or []}
+                {"recipe": meal["recipe"], "title": meal["title"], "servings": rules.servings_to_make(meal, self.data["recipes"].get(meal["recipe"]), products.setting(self.data, "servings")), "picks": meal["picks"] or []}
                 for meal in rules.extra_meals(self.data)
             ],
         }  # fmt: skip
@@ -462,7 +663,7 @@ class Kitchen:
         return {
             "id": _new_id(), "name": name, "category": new["category"], "unit": new["unit"],
             "package": " ".join(new["package"].split()) or f"package of {size:g}", "package_size": size, "on_hand": None,
-            "have_it": new["staple"], "staple": new["staple"], "size_checked": False, "keeps": None, "price": None, "notes": None,
+            "have_it": new["staple"], "staple": new["staple"], "size_checked": False, "keeps": None, "price": None, "notes": None, "added": self.today(),
         }  # fmt: skip
 
     @callback
@@ -619,6 +820,7 @@ class Kitchen:
         fresh["calendar"] = self.data["calendar"]
         # The record of what AI apps were told to do, and deleted recipes, aren't part of a file.
         fresh["orders"], fresh["trash"] = self.data["orders"], self.data["trash"]
+        fresh["settings"] = {**self.data["settings"], **fresh["settings"]}
         self.data = fresh
         self.changed(recipes=True)
         return {key: len(fresh[key]) for key in ("recipes", "ingredients", "meals")}
@@ -663,6 +865,7 @@ class Kitchen:
             "carts": self.data["carts"],
             "sizes": self.data["sizes"],
             "extra": self.data["extra"],
+            "settings": self.data["settings"],
         }
 
 
@@ -730,6 +933,7 @@ def _read_file(incoming: Data, week: str) -> Data:
             fresh["meals"][str(meal["id"])] = {key: value for key, value in meal.items() if key in MEAL_FIELDS}
         for key in ("approvals", "carts", "sizes"):
             fresh[key] = dict(incoming.get(key) or {})
+        fresh["settings"] = {key: value for key, value in dict(incoming.get("settings") or {}).items() if key in products.SETTINGS}
         extra = incoming.get("extra") or _no_extra()
         fresh["extra"] = _no_extra([dict(run) for run in extra["past"]])
         fresh["extra"]["house"] = {key: dict(said) for key, said in extra["house"].items() if key in fresh["ingredients"]}

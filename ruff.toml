@@ -1,5 +1,7 @@
 target-version = "py313"
 line-length = 140
+# Saved the way they were typed during a session.
+extend-exclude = ["tests/browser/**/*_test.py", "tests/browser/live_*.py", "tests/browser/shots.py", "tests/browser/tour.py", "tests/live_test.py"]
 
 [lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]

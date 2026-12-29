@@ -13,14 +13,14 @@ from homeassistant.helpers import config_validation as cv, llm
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
-from . import websocket_api
+from . import actions, websocket_api
 from .calendar_bridge import CalendarBridge
 from .const import CONF_AI_CHANGES, CONF_CALENDAR, CONF_CODE, CONF_MEAL_ROW, DEFAULT_MEAL_ROW, DOMAIN
 from .data import ConnectionLog, FamilyKitchenConfigEntry, Runtime
 from .llm_api import FamilyKitchenAPI
 from .store import Kitchen
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.CALENDAR, Platform.EVENT, Platform.SENSOR, Platform.TODO]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PAGES = Path(__file__).parent / "frontend"
 DATA_SERVED: HassKey[list[str]] = HassKey(f"{DOMAIN}_served")
@@ -30,6 +30,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Serve the pages and register what they can ask for."""
     await _async_serve_pages(hass)
     websocket_api.async_register(hass)
+    actions.async_register(hass)
     return True
 
 

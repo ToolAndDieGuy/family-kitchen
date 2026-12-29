@@ -1,8 +1,53 @@
 {
   "entity": {
     "sensor": {
-      "connection_code": { "default": "mdi:key-link" },
-      "last_read": { "default": "mdi:robot-outline" }
+      "connection_code": {
+        "default": "mdi:key-link"
+      },
+      "last_read": {
+        "default": "mdi:robot-outline"
+      },
+      "tonight": {
+        "default": "mdi:silverware-fork-knife"
+      },
+      "tomorrow": {
+        "default": "mdi:silverware-clean"
+      },
+      "start_by": {
+        "default": "mdi:chef-hat"
+      },
+      "week_cost": {
+        "default": "mdi:cash-register"
+      },
+      "prices_to_look_up": {
+        "default": "mdi:tag-search-outline"
+      },
+      "brands_to_choose": {
+        "default": "mdi:tag-heart-outline"
+      }
+    },
+    "todo": {
+      "groceries": {
+        "default": "mdi:cart-outline"
+      }
+    },
+    "calendar": {
+      "dinners": {
+        "default": "mdi:calendar-heart"
+      }
+    },
+    "event": {
+      "activity": {
+        "default": "mdi:bell-outline"
+      }
+    }
+  },
+  "services": {
+    "mark_cooked": {
+      "service": "mdi:check-circle-outline"
+    },
+    "carry_over": {
+      "service": "mdi:calendar-arrow-right"
     }
   }
 }

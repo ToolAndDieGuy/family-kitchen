@@ -25,7 +25,7 @@ ALLOW = 0.03
 SHORT, MISSING, OVER, SIZE, SWAP, EXTRA, OK = "short", "missing", "over", "size", "swap", "extra", "ok"
 
 
-def _measured(label: str) -> list[tuple[float, str]]:
+def measured(label: str) -> list[tuple[float, str]]:
     """Every weight or volume on a label, multipacks multiplied out."""
     text = _FLUID.sub("floz", label)
     times = 1
@@ -33,6 +33,11 @@ def _measured(label: str) -> list[tuple[float, str]]:
         times = int(multi[1])
         text = text[multi.end() :]
     return [(low * times, unit) for low, _, unit in amounts(text) if low > 0 and (unit in VOLUME or unit in WEIGHT)]
+
+
+def per_pound(label: str) -> bool:
+    """Whether something is sold by the pound."""
+    return bool(_PER_POUND.search(label))
 
 
 def package_holds(label: str, unit: str, usual_label: str | None, usual_holds: float) -> float | None:
@@ -44,8 +49,8 @@ def package_holds(label: str, unit: str, usual_label: str | None, usual_holds: f
     """
     if _PER_POUND.search(label):
         label = "1 lb"
-    measured = _measured(label)
-    for value, written in measured:
+    found_on = measured(label)
+    for value, written in found_on:
         # An ounce on a carton of broth may be written either way.
         same = "oz" if written == "floz" and unit == "oz" else written
         if (found := convert(value, same, unit)) is not None:
@@ -56,20 +61,30 @@ def package_holds(label: str, unit: str, usual_label: str | None, usual_holds: f
         if count := _COUNT.search(label):
             return float(count[1])
     usual = usual_label or ""
-    for value, written in measured:
-        for expected, usual_unit in _measured(usual):
+    for value, written in found_on:
+        for expected, usual_unit in measured(usual):
             pair = ("oz", "oz") if {written, usual_unit} == {"oz", "floz"} else (written, usual_unit)
             if (ratio := convert(value, *pair)) is not None:
                 return ratio / expected * usual_holds
     if " ".join(label.lower().split()) == " ".join(usual.lower().split()):
         return usual_holds
-    if not measured and _SINGLE.search(label) and (_SINGLE.search(usual) or re.match(r"\s*1\s", usual)) and not _measured(usual):
+    if not found_on and _SINGLE.search(label) and (_SINGLE.search(usual) or re.match(r"\s*1\s", usual)) and not measured(usual):
         return usual_holds
+    # Loose peppers are sold one at a time, whatever bag the list expected.
+    if unit == "count" and not found_on and re.fullmatch(r"\s*(?:sold\s+|priced\s+)?(?:each|ea|loose|single)\.?\s*", label, re.I):
+        return 1.0
     return None
 
 
 def _say(amount: float, unit: str) -> str:
     return plain(amount) if unit == "count" else f"{plain(amount)} {unit}"
+
+
+def asked(line: Data) -> str:
+    """The packages of a list's line in words, such as "1 × 16 oz + 1 × 8 oz"."""
+    if line.get("products"):
+        return " + ".join(f"{product['count']} each" if product["size"].lower() == "each" else f"{product['count']} × {product['size']}" for product in line["products"])
+    return f"{line['packages']} × {line['package']}"
 
 
 def _describe(product: Data) -> str:
@@ -90,7 +105,7 @@ def check(approved: Data, reported: list[Data]) -> Data:
         products = by_name.pop(want["name"].lower(), [])
         notes = "; ".join(p["note"] for p in products if p.get("note"))
         inside = [p for p in products if p["count"] > 0]
-        line = {"ingredient": want["ingredient"], "name": want["name"], "asked": f"{want['packages']} × {want['package']}", "got": "; ".join(_describe(p) for p in inside), "note": notes, "learn": None}
+        line = {"ingredient": want["ingredient"], "name": want["name"], "asked": asked(want), "got": "; ".join(_describe(p) for p in inside), "note": notes, "learn": None}
         lines.append({**line, **_judge(want, inside)})
     extras = [{"name": p["item"], "got": _describe(p)} for left in by_name.values() for p in left if p["count"] > 0]
     return {"lines": lines, "extras": extras}
@@ -103,7 +118,7 @@ def _judge(want: Data, inside: list[Data]) -> Data:
         return {"status": MISSING, "text": f"Not in the cart. The dinners need {_say(need, unit)}."}
     holds = [package_holds(p["size"], unit, want["package"], want["package_size"]) for p in inside]
     if any(size is None for size in holds):
-        return {"status": SIZE, "text": f"Couldn't work out how much this is. The list asked for {want['packages']} × {want['package']}."}
+        return {"status": SIZE, "text": f"Couldn't work out how much this is. The list asked for {asked(want)}."}
     amounts_in = [size * p["count"] for size, p in zip(holds, inside, strict=True) if size is not None]
     got = sum(amounts_in)
     out: Data = {}

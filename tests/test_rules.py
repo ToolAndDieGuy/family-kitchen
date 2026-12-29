@@ -12,6 +12,7 @@ _pkg.__path__ = [str(Path(__file__).parent.parent / "custom_components" / "famil
 sys.modules["fk"] = _pkg
 rules = importlib.import_module("fk.rules")
 quantity = importlib.import_module("fk.quantity")
+products = importlib.import_module("fk.products")
 
 WEEK = "2026-12-21"
 
@@ -62,7 +63,7 @@ def test_on_hand_is_taken_off_before_rounding():
 
 @pytest.mark.parametrize(("need", "size", "expected"), [(0.1 * 3, 0.3, 1), (8, 8, 1), (8.01, 8, 2), (0, 8, 0), (1.1 * 3, 1.1, 3)])
 def test_rounding(need, size, expected):
-    assert rules.packages_for(need, None, size)[0] == expected
+    assert products.buy({}, {"unit": "oz", "package": "x", "package_size": size}, need, None)["packages"] == expected
 
 
 def test_what_is_never_bought():

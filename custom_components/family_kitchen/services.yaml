@@ -1,0 +1,27 @@
+mark_cooked:
+  fields:
+    date:
+      selector:
+        date:
+    dinner:
+      selector:
+        text:
+    cooked:
+      default: true
+      selector:
+        boolean:
+    rating:
+      selector:
+        select:
+          options:
+            - Make again
+            - Fine
+            - Skip it
+carry_over:
+  fields:
+    date:
+      selector:
+        date:
+    dinner:
+      selector:
+        text:

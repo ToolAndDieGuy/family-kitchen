@@ -9,6 +9,82 @@
   },
   "entity": {
     "sensor": {
+      "tonight": {
+        "name": "Dinner tonight",
+        "state_attributes": {
+          "date": {
+            "name": "Date"
+          },
+          "planned": {
+            "name": "Planned"
+          },
+          "dinners": {
+            "name": "Dinners"
+          },
+          "thaw": {
+            "name": "To thaw"
+          },
+          "start_by": {
+            "name": "Start by"
+          }
+        }
+      },
+      "tomorrow": {
+        "name": "Dinner tomorrow",
+        "state_attributes": {
+          "date": {
+            "name": "Date"
+          },
+          "planned": {
+            "name": "Planned"
+          },
+          "dinners": {
+            "name": "Dinners"
+          },
+          "thaw": {
+            "name": "To thaw"
+          },
+          "start_by": {
+            "name": "Start by"
+          }
+        }
+      },
+      "start_by": {
+        "name": "Start dinner by"
+      },
+      "week_cost": {
+        "name": "Groceries this week",
+        "state_attributes": {
+          "week": {
+            "name": "Week"
+          },
+          "without_a_price": {
+            "name": "Without a price"
+          },
+          "old_prices": {
+            "name": "Old prices"
+          },
+          "oldest_price": {
+            "name": "Oldest price"
+          }
+        }
+      },
+      "prices_to_look_up": {
+        "name": "Prices to look up",
+        "state_attributes": {
+          "ingredients": {
+            "name": "Ingredients"
+          }
+        }
+      },
+      "brands_to_choose": {
+        "name": "Brands to choose",
+        "state_attributes": {
+          "ingredients": {
+            "name": "Ingredients"
+          }
+        }
+      },
       "connection_code": {
         "name": "Connection code"
       },
@@ -20,6 +96,34 @@
           },
           "reads": {
             "name": "Reads since restart"
+          }
+        }
+      }
+    },
+    "todo": {
+      "groceries": {
+        "name": "Groceries"
+      }
+    },
+    "calendar": {
+      "dinners": {
+        "name": "Dinners"
+      }
+    },
+    "event": {
+      "activity": {
+        "name": "Activity",
+        "state_attributes": {
+          "event_type": {
+            "name": "What happened",
+            "state": {
+              "dinner_picked": "Dinner picked",
+              "dinner_cooked": "Dinner cooked",
+              "list_approved": "List approved",
+              "cart_reported": "Cart reported",
+              "prices_recorded": "Prices recorded",
+              "week_started": "Week started"
+            }
           }
         }
       }
@@ -38,7 +142,45 @@
         "data_description": {
           "calendar_list": "For Family Hub, choose Family Meal Plan. Leave empty to show dinners nowhere else; the ones already sent are removed.",
           "meal_row": "Which of the calendar's meal rows is dinner. With Breakfast, Lunch and Dinner, that is 3.",
-          "ai_changes": "Off: a connected app such as Claude can only read. On: it can add and correct recipes, suggest dinners and report the store cart. When one of you tells it to, it can also pick, move and settle dinners, start a week, make a recipe a Favorite and approve a list. Those are written down with who asked and what they said. It can never delete a recipe or control a device."
+          "ai_changes": "Off: a connected app such as Claude can only read. On: it can add and correct recipes, suggest dinners, record sizes and prices from the store and report the store cart. When one of you tells it to, it can also pick, move and settle dinners, start a week, make a recipe a Favorite, change a brand and approve a list. Those are written down with who asked and what they said. It can never delete a recipe or control a device."
+        }
+      }
+    }
+  },
+  "services": {
+    "mark_cooked": {
+      "name": "Mark dinner cooked",
+      "description": "Marks a picked dinner as cooked or not cooked, and can rate it. Without a dinner, it marks every picked dinner of the day.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "The day of the dinner. Leave out for today."
+        },
+        "dinner": {
+          "name": "Dinner",
+          "description": "The dinner's ID, from the Dinner tonight sensor. Goes before the date."
+        },
+        "cooked": {
+          "name": "Cooked",
+          "description": "Turn off to take the mark back."
+        },
+        "rating": {
+          "name": "Rating",
+          "description": "How it was."
+        }
+      }
+    },
+    "carry_over": {
+      "name": "Move dinner to next week",
+      "description": "Keeps a dinner that wasn't cooked, with the food that was bought for it, for next week.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "The day of the dinner. Leave out for today."
+        },
+        "dinner": {
+          "name": "Dinner",
+          "description": "The dinner's ID, from the Dinner tonight sensor. Goes before the date."
         }
       }
     }

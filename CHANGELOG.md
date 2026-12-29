@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0
+
+Restart Home Assistant after this one. Saved recipes, dinners and approvals carry over as they are.
+
+- **Prices.** Every ingredient can have several sizes on file, each with a brand, a price and the day it was looked up. Groceries shows what
+  each line and the whole list come to at regular prices, how old the prices are, and what has none yet.
+- **A running total while you plan.** Dinners shows what the week comes to. An idea says what it adds, the label says what a day would cost
+  while you drag, and every change says how much more or less it made the week. Recipes show their cost, whole and per serving.
+- **The cheapest packages that cover it** are chosen, from one size or two together. When the price is about the same, the one with less left over wins.
+  An approved list keeps its packages when prices are looked up again.
+- **Brands.** Meijer is bought unless you choose another brand for an ingredient. With **Brand name** an AI app looks up which ones there are, and you
+  choose. The usual brand can be changed in the new kitchen settings.
+- **Half, Whole or Double**, chosen on a planned dinner. Each one says what it makes and what it does to the list, and the recipe then shows
+  its ingredients in that amount, with the original beside it. A dinner that makes enough for two offers a leftovers night, which says whose leftovers.
+- **Cook it**: a recipe one step at a time, in large type, with that step's ingredients standing out. The screen stays on where the browser allows it.
+- **Entities**: dinner tonight and tomorrow with what to thaw, when to start cooking, what the week's groceries cost, prices to look up and brands to
+  choose, the groceries as a to-do list, a dinner calendar, and an event for automations.
+- **Actions**: *Mark dinner cooked*, with a rating, and *Move dinner to next week*. `examples/dinner_reminders.yaml` uses them for phone reminders.
+- **AI apps** can see which prices to look up and save what the store's pages say. They can change a brand only on your word, which is written down.
+- A small made-up kitchen, and end-to-end tests that run anywhere.
+
 ## 0.7.1
 
 - The ideas under each day show their recipe's photo. Reloading the integration is enough to see it.
