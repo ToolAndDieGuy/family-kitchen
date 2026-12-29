@@ -100,6 +100,37 @@ def read_size(item: Data, size: Data) -> None:
     size["each"] = None if price is None else round(price, 2)
 
 
+def _same_size(sizes: list[Data], brand: str, name: str, amount: float | None) -> list[Data]:
+    """The entries for this product that hold the same: "5 lb" and "5 lbs" are one bag."""
+    if not amount or not name:
+        return []
+    return [size for size in sizes if same(size["brand"], brand) and same(size["product"], name) and size.get("holds") and abs(size["holds"] / amount - 1) < 0.002]
+
+
+def _merge_doubles(data: Data, item: Data) -> bool:
+    """Put a product that is on file twice in the same size together, with the newest price."""
+    approved = {product["id"] for approval in data.get("approvals", {}).values() for line in approval["list"]["buy"] for product in line.get("products") or []}
+    sizes, merged = item.get("sizes") or [], False
+    for size in list(sizes):
+        if size not in sizes or size.get("gone"):
+            continue
+        twins = [twin for twin in _same_size(sizes, size["brand"], size["product"], size.get("holds")) if not twin.get("gone")]
+        if len(twins) < 2 or sum(twin["id"] in approved for twin in twins) > 1:
+            continue
+        # An approved list points at its products, so that one keeps its place.
+        keep = next((twin for twin in twins if twin["id"] in approved), twins[0])
+        newest = max(twins, key=lambda twin: twin["at"])
+        past = {entry["at"]: entry for twin in twins for entry in twin.get("history") or []}
+        by_hand = any(twin.get("by_hand") for twin in twins)
+        keep.update({key: value for key, value in newest.items() if key not in ("id", "size", "holds", "estimated")})
+        keep["history"] = [past[day] for day in sorted(past)][-HISTORY_KEPT:]
+        if by_hand:
+            keep.update(by_hand=True, estimated=False)
+        sizes[:] = [other for other in sizes if other is keep or not any(other is twin for twin in twins)]
+        merged = True
+    return merged
+
+
 def catch_up(data: Data) -> bool:
     """Read the sizes on file that an earlier version couldn't. True when anything changed."""
     changed = False
@@ -111,6 +142,7 @@ def catch_up(data: Data) -> bool:
             if not size.get("holds") and not size.get("by_hand") and item.get("unit"):
                 read_size(item, size)
                 changed = changed or bool(size["holds"])
+        changed = _merge_doubles(data, item) or changed
     return changed
 
 
@@ -260,6 +292,11 @@ def record(data: Data, item: Data, products: list[Data], day: str, store: str | 
             if len(again) == 1:
                 known = again[0]
                 known["size"] = label
+            elif not again:
+                probe = {"size": label, "product": name}
+                read_size(item, probe)
+                alike = _same_size(sizes, brand, name, probe["holds"])
+                known = next((size for size in alike if not size.get("gone")), alike[0] if alike else None)
         if given.get("gone"):
             if known:
                 known.update(gone=True, at=day)
