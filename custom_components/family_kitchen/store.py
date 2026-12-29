@@ -84,7 +84,8 @@ class Kitchen:
         """Read the saved data."""
         if saved := await self._store.async_load():
             self.data = {**_empty(self.this_week()), **saved}
-            if self._add_blocks():
+            caught_up = products.catch_up(self.data)
+            if self._add_blocks() or caught_up:
                 self._store.async_delay_save(lambda: self.data, SAVE_DELAY)
 
     async def async_close(self) -> None:
@@ -488,7 +489,7 @@ class Kitchen:
         if choose:
             item["brand_to_choose"] = True
         else:
-            brand = products.tidy(brand) or None
+            brand = products.brand_name(brand) if products.tidy(brand) else None
             known = next((size["brand"] for size in item.get("sizes") or [] if products.same(size["brand"], brand)), brand)
             item["brand"] = None if products.same(known, products.setting(self.data, "brand")) else known
             item.pop("brand_to_choose", None)
@@ -941,6 +942,7 @@ def _read_file(incoming: Data, week: str) -> Data:
             if entry["recipe"] not in fresh["recipes"]:
                 raise KitchenError("The extra shopping list has a recipe that isn't in the file.")
             fresh["extra"]["recipes"].append({"id": str(entry["id"]), "recipe": entry["recipe"], "servings": _number(entry.get("servings"), "Servings"), "picks": [str(pick) for pick in entry.get("picks") or []]})
+        products.catch_up(fresh)
     except (KeyError, TypeError, AttributeError) as err:
         raise KitchenError(f"The file is missing something it needs ({err}). Nothing was changed.") from err
     return fresh

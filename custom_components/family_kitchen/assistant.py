@@ -756,17 +756,27 @@ class Assistant:
             line = need.get(item["id"])
             out.append(
                 {
-                    "ingredient": item["name"], "why": why, "find": "the name brands there are, with a size and price for each" if why == "brands wanted" else f"every size of {products.brand_of(self.data, item)}",
+                    "ingredient": item["name"], "why": why, "find": "the name brands there are, with a size and price for each" if why == "brands wanted" else self._what_to_find(item),
                     "brand": None if why == "brands wanted" else products.brand_of(self.data, item), "counted_in": item["unit"], "expected_package": item.get("package"), "aisle": item.get("category"),
                     "on_a_list_now": bool(line), **({"needed": f"{quantity.plain(line['need'])} {line['unit']}"} if line else {}),
                     **({"buy_it_whole": "A block or piece, not shredded, grated or sliced."} if line and line.get("forms") else {}), **({"notes": item["notes"]} if item.get("notes") else {}),
                     "on_file": [{key: size.get(key) for key in ("brand", "product", "size", "price", "at")} for size in item.get("sizes") or [] if not size.get("gone")],
                 }
             )  # fmt: skip
+        unread = [
+            {"ingredient": item["name"], "counted_in": item["unit"], "sizes": [f"{size['product']}, “{size['size']}”" for size in sizes]}
+            for item in self.data["ingredients"].values()
+            if (item["id"] in need or used.get(item["id"])) and (sizes := products.unread(self.data, item))
+        ]
         return {
-            "today": today, "still_to_do": len(waiting), "queue": out, "prices_last_days": products.setting(self.data, "stale_days"), "usual_brand": products.setting(self.data, "brand"),
+            "today": today, "still_to_do": len(waiting), "queue": out, **({"sizes_not_understood": unread} if unread else {}), "prices_last_days": products.setting(self.data, "stale_days"), "usual_brand": products.setting(self.data, "brand"),
             "next": "Look each one up on the store's own page and send what it says with record_store_research, ten or so at a time." if out else "Nothing has to be looked up. Every price is recent.",
         }  # fmt: skip
+
+    def _what_to_find(self, item: Data) -> str:
+        brand = products.brand_of(self.data, item)
+        loose = products.fits_brand(self.data, item, products.NO_BRAND) and not products.same(brand, products.NO_BRAND)
+        return f"every size of {brand}" + (", and of what has no brand, such as loose produce" if loose else "")
 
     @callback
     def record_research(self, store: str, found: list[Data]) -> Data:
@@ -795,7 +805,7 @@ class Assistant:
             saved.append({"ingredient": item["name"], "products": told["saved"]} if given else {"ingredient": item["name"], "products": [], "result": "Noted as not found."})
             moved += [f"{item['name']}: {text}" for text in told["moved"]]
             unread += [f"{item['name']}: {text}" for text in told["unread"]]
-            looked = {products.tidy(product["brand"]).lower() for product in given}
+            looked = {products.brand_name(product["brand"]).lower() for product in given}
             unsaid += [
                 f"{item['name']}: {size['product']} ({size['size']}), last seen {size['at']}"
                 for size in item.get("sizes") or []
@@ -808,7 +818,7 @@ class Assistant:
             "still_to_do": self.research_queue(1)["still_to_do"],
             "next": " ".join([
                 "Compare one_costs and holds with the page.", *(["Look again at the prices that moved a lot, and send a row again if it was misread."] if moved else []),
-                *(["Send the ones whose size wasn't understood again, with the size printed on the package."] if unread else []),
+                *(["Send the ones whose size wasn't understood again, under the same product name, with the net weight or the count printed on the package."] if unread else []),
                 *(["For each size on file you didn't mention: send its price, or no_longer_sold if the store dropped it."] if unsaid else []),
             ]),
         }  # fmt: skip
