@@ -1,0 +1,194 @@
+"""Pinning a recipe on a phone: it comes back after a fresh start, and the screen stays on, with and without https.
+
+Browsers count localhost as safe, like https. The house's plain address isn't, like http://10.0.0.5:8123 at home.
+FAMILY_KITCHEN_PLAIN names that address, if the first one this computer has doesn't fit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import socket
+from typing import Any
+
+import aiohttp
+from house import CLIENT, URL, House, K, Report
+import made_up
+from playwright.async_api import Page, async_playwright
+
+check = Report()
+SHOTS = os.environ.get("FAMILY_KITCHEN_SHOTS")
+P = "family-kitchen-panel"
+D = "family-kitchen-app-dinners"
+SCREEN = "(() => { const s = window.familyKitchenPin.screenOn; return { state: s.state, lock: !!s.lock && !s.lock.released, playing: !!s.video && !s.video.paused, sound: !!s.video && !s.video.muted, loop: !!s.video?.loop }; })()"
+
+
+def plain() -> str:
+    """This computer's address, which a browser doesn't count as safe."""
+    if given := os.environ.get("FAMILY_KITCHEN_PLAIN"):
+        return given
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))
+        return f"http://{probe.getsockname()[0]}:8123"
+
+
+async def main() -> None:
+    """Run everything."""
+    async with aiohttp.ClientSession() as session, async_playwright() as player:
+        house = House(session)
+        alex = await house.socket("alex")
+        await house.fresh(alex)
+        browser = await player.chromium.launch(
+            executable_path=os.environ.get("FAMILY_KITCHEN_CHROME"), args=["--no-sandbox", "--no-proxy-server"]
+        )
+        errors: list[str] = []
+
+        async def phone(url: str) -> Page:
+            context = await browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+            tokens = {
+                **house.saved["alex"],
+                "access_token": await house.access("alex"),
+                "hassUrl": url,
+                "clientId": CLIENT,
+                "expires": 4102444800000,
+            }
+            await context.add_init_script(f"localStorage.setItem('hassTokens',{json.dumps(json.dumps(tokens))})")
+            page = await context.new_page()
+            page.set_default_timeout(20000)
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            return page
+
+        async def shot(page: Page, name: str) -> None:
+            if SHOTS:
+                Path(SHOTS).mkdir(parents=True, exist_ok=True)
+                await page.screenshot(path=f"{SHOTS}/{name}.png")
+
+        async def screen(page: Page) -> dict[str, Any]:
+            await page.wait_for_timeout(500)
+            return await page.evaluate(SCREEN)
+
+        async def path(page: Page) -> str:
+            return await page.evaluate("location.pathname")
+
+        for name, url in (("https", URL), ("plain http", plain())):
+            print(f"\n# {name}")
+            page = await phone(url)
+            await page.goto(f"{url}/family_kitchen/recipes/bake")
+            await page.wait_for_selector(f"{P} .rec")
+            check("the browser sees it that way", await page.evaluate("isSecureContext") == (name == "https"))
+            check("nothing is held before", (await screen(page))["state"] == "off")
+            await page.locator(P).get_by_role("button", name="Pin", exact=True).click()
+            await page.get_by_text("and the screen stays on").wait_for()
+            on = await screen(page)
+            check(
+                "the screen is held",
+                on["state"] == "on" and (on["lock"] if name == "https" else on["playing"] and on["sound"] and not on["loop"]),
+                on,
+            )
+            await shot(page, f"pinned-{name.replace(' ', '-')}")
+            await page.goto(url)
+            await page.wait_for_selector(f"{P} .rec")
+            check("a fresh start on the first page goes back to it", await path(page) == "/family_kitchen/recipes/bake", await path(page))
+            await page.wait_for_timeout(2500)
+            check("and stays there", await path(page) == "/family_kitchen/recipes/bake", await path(page))
+            await page.locator(f"{P} .title").tap()
+            on = await screen(page)
+            check("and the screen is held again, by the first touch at the latest", on["state"] == "on", on)
+
+            print("## Cooking")
+            await page.locator(P).get_by_role("button", name="Cook it", exact=True).click()
+            await page.get_by_role("button", name="Next step").click()
+            await page.wait_for_timeout(300)
+            await shot(page, f"pinned-cooking-{name.replace(' ', '-')}")
+            await page.goto(url)
+            await page.wait_for_selector(f"{P} .stove")
+            check("it comes back on the same step", await page.locator(f"{P} .txt").inner_text() == made_up.STEPS[1])
+            # What Home Assistant does to a page while the phone is locked for five minutes, and after.
+            await page.evaluate(
+                f"""(() => {{ const find = (n) => {{ for (const e of n.querySelectorAll('*')) {{ if (e.localName === '{P}') return e; const f = e.shadowRoot && find(e.shadowRoot); if (f) return f; }} }}; const el = find(document), home = el.parentNode; el.remove(); home.append(el); }})()"""
+            )
+            await page.wait_for_timeout(500)
+            check(
+                "a page that was put away comes back full screen",
+                await page.locator(f"{P} dialog").evaluate("(d) => d.matches(':modal') && d.getBoundingClientRect().top === 0"),
+            )
+            check("and still cooking", await page.locator(f"{P} .txt").inner_text() == made_up.STEPS[1])
+            await page.get_by_role("button", name="Stop cooking").click()
+            await page.wait_for_timeout(300)
+            check(
+                "stopped, the pin is for the whole recipe again",
+                not await page.evaluate("JSON.parse(localStorage.family_kitchen_pin).cook"),
+            )
+
+            print("## Elsewhere")
+            await page.goto(f"{url}/profile/general")
+            await page.wait_for_timeout(3000)
+            check("a link to another page still opens that page", (await path(page)).startswith("/profile"), await path(page))
+            await page.goto(f"{url}/family_kitchen/groceries")
+            await page.wait_for_selector(f"{P} #strip b")
+            await shot(page, f"pinned-strip-{name.replace(' ', '-')}")
+            check("the strip fits", await page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0)
+            await page.locator(f"{P} #strip").get_by_role("button", name="Open").click()
+            await page.wait_for_selector(f"{P} .rec")
+            check("the strip opens it", await path(page) == "/family_kitchen/recipes/bake")
+            await page.locator(P).get_by_role("button", name="Pinned", exact=True).click()
+            on = await screen(page)
+            check("unpinned, the screen is let go", on["state"] == "off" and not on["lock"] and not on["playing"], on)
+            await page.goto(url)
+            await page.wait_for_timeout(3000)
+            check("and a fresh start is the usual one", not (await path(page)).startswith("/family_kitchen"), await path(page))
+            await page.context.close()
+
+        print("\n# A dinner from the week")
+        url = URL
+        page = await phone(url)
+        await alex(K + "meal", meal="bake", action="servings", value=4)
+        await page.goto(f"{url}/family_kitchen/dinners")
+        await page.locator(f'{D} [data-drag="bake"]').first.click()
+        await page.locator(D).get_by_role("button", name="Pin", exact=True).click()
+        await page.get_by_text("and the screen stays on").wait_for()
+        await shot(page, "pinned-dinner")
+        check(
+            "every button above it fits the phone",
+            await page.locator(f"{D} .sheet header").evaluate(
+                "(h) => [...h.children].every((x) => x.getBoundingClientRect().right <= h.getBoundingClientRect().right + 1)"
+            ),
+        )
+        await page.goto(url)
+        await page.wait_for_selector(f"{D} .sheet")
+        check("comes back in the size that was planned", "½ lb penne" in await page.locator(f"{D} .two").inner_text())
+        await page.locator(D).get_by_role("button", name="Cook it", exact=True).click()
+        for _ in range(2):
+            await page.get_by_role("button", name="Next step").click()
+            await page.wait_for_timeout(200)
+        await page.goto(url)
+        await page.wait_for_selector(f"{D} .stove")
+        check(
+            "and on its step, still half",
+            await page.locator(f"{D} .txt").inner_text() == made_up.STEPS[3]
+            and "½ lb penne" in await page.locator(f"{D} .food").text_content(),
+        )
+        await page.get_by_role("button", name="We cooked it").click()
+        await page.get_by_role("button", name="Make again").click()
+        await page.wait_for_timeout(500)
+        check(
+            "cooked, it's unpinned",
+            await page.evaluate("localStorage.getItem('family_kitchen_pin')") is None and (await screen(page))["state"] == "off",
+        )
+        await page.goto(f"{url}/family_kitchen/recipes/chili")
+        await page.locator(P).get_by_role("button", name="Pin", exact=True).click()
+        await page.evaluate(
+            "(() => { const p = JSON.parse(localStorage.family_kitchen_pin); p.at -= 13 * 3600e3; localStorage.family_kitchen_pin = JSON.stringify(p); })()"
+        )
+        await page.goto(url)
+        await page.wait_for_timeout(3000)
+        check("a pin from yesterday has let go", not (await path(page)).startswith("/family_kitchen"), await path(page))
+        check("no errors on any page", not errors, errors[:3])
+        await browser.close()
+        await house.fresh(alex)
+    check.done()
+
+
+asyncio.run(main())

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.3
+
+Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
+
+- **Pin a recipe on your phone.** **Pin** is on every recipe, on a dinner opened from the week, and in the cook view. When Home Assistant starts over after
+  the phone was locked, it goes back to the pinned recipe, at the same step and in the size you're making. It's kept on that device only.
+  It lets go when you unpin it, when the dinner is marked cooked, or 12 hours later. A link from a notification still opens its own page.
+- **The screen stays on while a recipe is pinned**, and in the cook view, now also where Home Assistant is opened over plain http. There, a silent video
+  does it, and some phones start it at the first touch. After two hours without a touch the screen may turn off again.
+- The cook view is still there, full screen, after the phone was locked for five minutes.
+
 ## 0.8.2
 
 Restart Home Assistant after this one.

@@ -10,6 +10,7 @@ export NO_PROXY=localhost,127.0.0.1
 python tests/e2e/prices_and_entities.py       # sizes, brands, prices, Half and Double, entities, actions, and the AI tools over MCP
 python tests/e2e/reminders.py                 # examples/dinner_reminders.yaml, with two pretend phones
 python tests/e2e/pages.py                     # every page in a browser, at computer, phone and wall size
+python tests/e2e/pinning.py                   # a pinned recipe on a phone, as https and as plain http
 kill "$(cat /tmp/family_kitchen_test/pid)"
 ```
 

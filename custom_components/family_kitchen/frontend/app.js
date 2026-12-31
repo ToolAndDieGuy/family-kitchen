@@ -4,7 +4,7 @@
  * edited in place: every field saves when you leave it, and each change can be
  * taken back from the message that follows it.
  */
-import { AISLES, DAYS, DinnersCard, EFFORTS, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, dollars, esc, link, num, shortDate } from "./family-kitchen.js";
+import { AISLES, DAYS, DinnersCard, EFFORTS, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, dollars, esc, link, num, pin, shortDate } from "./family-kitchen.js";
 
 const BASE = "/family_kitchen";
 const TABS = [["dinners", "Dinners"], ["groceries", "Groceries"], ["recipes", "Recipes"], ["ingredients", "Ingredients"]];
@@ -35,6 +35,8 @@ const CSS = `
 #page { display: contents; }
 .bar { display: flex; align-items: center; gap: 4px; padding: 0 12px; padding-top: env(safe-area-inset-top, 0); min-height: 56px; border-bottom: 1px solid var(--line); background: var(--app-header-background-color, var(--primary-background-color)); color: var(--app-header-text-color, inherit); flex: none; }
 .bar b { font-size: 20px; font-weight: 500; margin: 0 18px 0 6px; white-space: nowrap; }
+#strip:not(:empty) { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--secondary-background-color); flex: none; }
+#strip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #strip b { font-weight: 500; }
 .menu { width: 48px; height: 48px; display: none; place-items: center; }
 .menu.show { display: grid; }
 .menu svg { width: 24px; fill: currentColor; }
@@ -213,10 +215,11 @@ class FamilyKitchenPanel extends KitchenCard {
     const v = this.shadowRoot.getElementById("view");
     if (!v) {
       this._narrow = this._small();
-      this.page.innerHTML = `<div class="bar"><button class="menu" data-do="sidebar" aria-label="Open the Home Assistant menu"><svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/></svg></button><b>Family Kitchen</b><nav class="tabs"></nav><button class="gear" data-do="settings" aria-label="Kitchen settings"><svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7m7.43-2.53c.04-.32.07-.64.07-.97s-.03-.66-.07-1l2.11-1.63c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.31-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.37-2.65A.5.5 0 0 0 14 2h-4a.5.5 0 0 0-.5.42l-.37 2.65c-.63.25-1.17.59-1.69.98l-2.49-1c-.22-.09-.49 0-.61.22l-2 3.46a.49.49 0 0 0 .12.64L4.57 11c-.04.34-.07.67-.07 1s.03.65.07.97l-2.11 1.66a.49.49 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1.01c.52.4 1.06.74 1.69.99l.37 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.37-2.65c.63-.26 1.17-.59 1.69-.99l2.49 1.01c.22.08.49 0 .61-.22l2-3.46a.49.49 0 0 0-.12-.64z"/></svg></button></div><main id="view" tabindex="-1"></main>`;
+      this.page.innerHTML = `<div class="bar"><button class="menu" data-do="sidebar" aria-label="Open the Home Assistant menu"><svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2Z"/></svg></button><b>Family Kitchen</b><nav class="tabs"></nav><button class="gear" data-do="settings" aria-label="Kitchen settings"><svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7m7.43-2.53c.04-.32.07-.64.07-.97s-.03-.66-.07-1l2.11-1.63c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.31-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.37-2.65A.5.5 0 0 0 14 2h-4a.5.5 0 0 0-.5.42l-.37 2.65c-.63.25-1.17.59-1.69.98l-2.49-1c-.22-.09-.49 0-.61.22l-2 3.46a.49.49 0 0 0 .12.64L4.57 11c-.04.34-.07.67-.07 1s.03.65.07.97l-2.11 1.66a.49.49 0 0 0-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1.01c.52.4 1.06.74 1.69.99l.37 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.37-2.65c.63-.26 1.17-.59 1.69-.99l2.49 1.01c.22.08.49 0 .61-.22l2-3.46a.49.49 0 0 0-.12-.64z"/></svg></button></div><div id="strip"></div><main id="view" tabindex="-1"></main>`;
       this._menu();
       moved = true;
     }
+    this._strip();
     this.shadowRoot.querySelector(".tabs").innerHTML = TABS.map(([key, name]) => `<a href="${BASE}/${key}" data-do="go" ${key === this.tab ? 'aria-current="page"' : ""}>${name}</a>`).join("");
     if (moved === true) { this.shadowRoot.getElementById("view").innerHTML = ""; this.shadowRoot.getElementById("view").scrollTop = this.rid ? 0 : this._at?.[this.tab] || 0; }
     ({ dinners: () => this._card("dinners"), groceries: () => this._card("groceries"), recipes: () => (this.rid ? this._open() : this._recipes()), ingredients: () => this._pantry() })[this.tab]();
@@ -226,6 +229,13 @@ class FamilyKitchenPanel extends KitchenCard {
     this._moved = moved === true || this._moved;
     super._draw();
   }
+  /* What's pinned, on every page but its own. */
+  _strip() {
+    const p = pin.get(), here = !p || (!p.meal && p.recipe === this.rid);
+    this.shadowRoot.getElementById("strip").innerHTML = here ? "" : `<span>Pinned: <b>${esc(p.name)}</b></span><button class="btn small" data-do="pinopen">Open</button><button class="btn small" data-do="unpinned">Unpin</button>`;
+  }
+  do_pinopen() { const p = pin.get(); if (!p) { this._strip(); return; } pin.back = true; go(pin.path(p)); window.dispatchEvent(new CustomEvent("family-kitchen-pin")); }
+  _back() { const p = this.rid && pin.due((x) => !x.meal && x.recipe === this.rid); if (p && !this.dialog.open) this._recook(p); }
   _menu() { this.shadowRoot.querySelector(".menu")?.classList.toggle("show", !!this._slim || this._hass?.dockedSidebar === "always_hidden"); }
   _pass() { const card = this.shadowRoot.querySelector("#view > .card"); if (card) card.hass = this._hass; }
   _card(which) {
@@ -558,7 +568,7 @@ class FamilyKitchenPanel extends KitchenCard {
     }).join("") + drafted("written", r.rows.length);
     const texts = (f) => { let step = 0; return r[f].map((text, i) => { const head = text.startsWith("# "); if (head) step = 0; return drafted(f, i) + `<li class="text ${f} ${head ? "headline" : ""}">${f === "steps" ? `<span class="n">${head ? "" : ++step}</span>` : ""}${this._ed(f, head ? text.slice(2) : text, { key: `${f}:${i}`, i, label: f === "steps" ? "Step" : "Note" })}${dots(f, i)}</li>`; }).join("") + drafted(f, r[f].length); };
     const add = (f, t) => `<button class="linkish" data-do="add" data-f="${f}">${t}</button>`;
-    return `<div class="rec"><div class="head"><div class="crumbs"><a class="back" href="${BASE}/recipes" data-do="go">‹ All recipes</a><span class="push"></span>${r.steps.length ? `<button class="btn small go" data-do="cook" data-id="${r.id}">Cook it</button>` : ""}<button class="btn small" data-do="extraadd" data-id="${r.id}">Shop for it</button><button class="btn small" data-do="when" data-key="when">Plan it</button><button class="btn small" data-do="more" data-key="more" aria-label="More for this recipe">⋮</button></div>
+    return `<div class="rec"><div class="head"><div class="crumbs"><a class="back" href="${BASE}/recipes" data-do="go">‹ All recipes</a><span class="push"></span>${r.steps.length ? `<button class="btn small go" data-do="cook" data-id="${r.id}">Cook it</button>` : ""}<button class="btn small" data-do="extraadd" data-id="${r.id}">Shop for it</button>${this._pin(r.id, r.name)}<button class="btn small" data-do="when" data-key="when">Plan it</button><button class="btn small" data-do="more" data-key="more" aria-label="More for this recipe">⋮</button></div>
         ${this._ed("name", r.name, { cls: "title" })}${this._ed("about", r.about, { cls: "lede", hint: "Add a description" })}
         ${r.review ? this._review(r.id, r.review) : ""}
         ${r.servings ? "" : `<div class="note warn" style="margin:12px 0 0"><p>Fill in how many it serves. Its ingredients can't go on a shopping list until then.</p></div>`}</div>
@@ -620,6 +630,7 @@ class FamilyKitchenPanel extends KitchenCard {
       this._gone = r.id;
       const { ok } = await this.call("delete_recipe", { recipe: r.id });
       if (!ok) { this._gone = null; return; }
+      if (pin.get()?.recipe === r.id) pin.clear();
       this.rid = null; this.r = null;
       go(`${BASE}/recipes`, true);
       this.toast(`${r.name} was deleted.`, { label: "Undo", run: async () => { const back = await this.call("restore_recipe", { recipe: r.id }); this._gone = null; if (back.ok) go(`${BASE}/recipes/${r.id}`); } });
