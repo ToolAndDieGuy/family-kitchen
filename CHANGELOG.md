@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.4
+
+Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
+
+- **A pinned recipe comes back in more cases**: when the phone app starts on a dashboard you chose as the first page, and when the app goes to its first view
+  by itself right after opening. Tapping anything still takes you where you tap.
+
 ## 0.8.3
 
 Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
