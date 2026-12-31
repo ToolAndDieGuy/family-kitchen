@@ -96,6 +96,8 @@ const first = (path) => {
   const own = chosen();
   return FIRST.test(path) || (!!own && [`/${own}`, `/${own}/`, `/${own}/0`].includes(path));
 };
+/* The first page, or any view of a dashboard that can be it. */
+const home = (path) => first(path) || [chosen(), "lovelace", "home"].includes(path.split("/")[1]);
 const go = (path) => {
   pin.back = true;
   if (location.pathname === path) return;
@@ -111,7 +113,7 @@ const keep = (starting) => {
   let left = 3, touched = false;
   // Straight away, so Home Assistant never gets to draw the other page.
   const moved = (e) => {
-    const p = read(), path = location.pathname, late = starting && !!e.detail?.replace && [chosen(), "lovelace", "home"].includes(path.split("/")[1]);
+    const p = read(), path = location.pathname, late = starting && !!e.detail?.replace && home(path);
     if (!p || path === pin.path(p)) return;
     if (late || (!touched && first(path))) { if (left-- > 0) go(pin.path(p)); else stop(); } else if (touched) stop();
   };
@@ -127,6 +129,7 @@ const keep = (starting) => {
   for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, touch, true);
 };
 const start = async () => {
+  const last = read()?.last; // before this page is left, which writes it again
   if (!read()) return;
   screenOn.hold("pin");
   const came = new URL(performance.getEntriesByType("navigation")[0]?.name || location.href, location.href).pathname;
@@ -135,7 +138,7 @@ const start = async () => {
     // Which page is first arrives a little after the rest. Older versions of Home Assistant never say.
     if (hass?.panels && hass.states && hass.user && ((hass.userData && hass.systemData) || i > 25)) {
       const p = read();
-      if (!p || !hass.panels.family_kitchen || !(first(came) || came === p.last || came === pin.path(p))) return;
+      if (!p || !hass.panels.family_kitchen || !(first(came) || came === last || came === pin.path(p))) return;
       keep(true);
       go(pin.path(p));
       return;
@@ -147,11 +150,24 @@ const start = async () => {
 if (!window.familyKitchenPin) {
   window.familyKitchenPin = { pin, screenOn };
   const leave = () => { const p = read(); if (p) write({ ...p, last: location.pathname }); };
+  /* The Android app can go back to the first view each time it's put away or opened again, without loading the page anew.
+   * Nobody picks a page while it's hidden, or without touching anything, so those moves are the app's. The phone's own back button isn't one.
+   * Taken back straight away, like above.
+   */
+  let at = location.pathname, touched = 0;
+  for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, () => { touched = Date.now(); }, true);
+  const sent = (e) => {
+    const p = read(), from = at;
+    at = location.pathname;
+    if (!p || !home(at) || (at !== "/" && home(from))) return;
+    if (document.visibilityState === "hidden" || (e.type !== "popstate" && from === pin.path(p) && Date.now() - touched > 3000)) go(pin.path(p));
+  };
+  for (const e of ["location-changed", "popstate"]) window.addEventListener(e, sent);
   document.addEventListener("visibilitychange", () => {
     const p = read();
     if (document.visibilityState === "hidden") leave();
     else if (!p) { screenOn.release("pin"); told(); }
-    else if (location.pathname === pin.path(p)) keep(false);
+    else keep(false);
   });
   window.addEventListener("pagehide", leave);
   // Another tab of the same browser can unpin it.
