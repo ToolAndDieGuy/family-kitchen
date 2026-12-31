@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.6
+
+Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
+
+- **A pinned recipe also stays open when you leave the phone app and come back.** The Android app can go to its first view each time, without starting over,
+  and only a full start went back to the recipe.
+
 ## 0.8.5
 
 Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
