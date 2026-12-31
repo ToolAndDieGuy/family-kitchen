@@ -24,6 +24,7 @@ jobs:
       - run: python tests/e2e/prices_and_entities.py
       - run: python tests/e2e/reminders.py
       - run: python tests/e2e/pages.py
+      - run: python tests/e2e/pinning.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:

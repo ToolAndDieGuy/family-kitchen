@@ -5,6 +5,9 @@
  * arrives as a fresh overview, so the wall and the phones always agree.
  */
 
+import { pinned } from "./pin.js";
+
+const { pin, screenOn } = pinned;
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const LONG = { Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
 const EFFORTS = ["Low", "Medium", "High"];
@@ -220,6 +223,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog.big { width: min(1240px, 96vw); }
 .big .sheet { padding-bottom: 0; } .big .two { margin-bottom: 24px; }
 .big .sheet header { position: sticky; top: 0; z-index: 2; background: var(--card-background-color, #fff); margin: calc(-1 * clamp(18px, 3vw, 32px)) calc(-1 * clamp(18px, 3vw, 32px)) 6px; padding: clamp(14px, 2vw, 22px) clamp(18px, 3vw, 32px) 10px; }
+@media (max-width: 760px) { .sheet header:has([data-do=pin]) { flex-wrap: wrap; gap: 8px; } .sheet header:has([data-do=pin]) h1 { flex: 1 0 100%; } }
 .big .two li { font-size: 18px; }
 .foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px 16px; background: var(--card-background-color, #fff); border-top: 1px solid var(--line); margin: 0 calc(-1 * clamp(18px, 3vw, 32px)); padding: 12px clamp(18px, 3vw, 32px); }
 .foot .days { flex: 1; } .foot .btn { min-height: 46px; }
@@ -335,7 +339,7 @@ class KitchenCard extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
-    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this._sleep(); this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; this.dialog.className = ""; });
+    this.dialog.addEventListener("close", () => { this.open = null; this.form = null; this._stop(); this.shadowRoot.append(this.toaster); this.dialog.innerHTML = ""; this.dialog.className = ""; });
   }
   setConfig(config) { this.config = config || {}; }
   getCardSize() { return 12; }
@@ -346,8 +350,19 @@ class KitchenCard extends HTMLElement {
     this._hass = hass;
     if (first && this.isConnected) this._follow();
   }
-  connectedCallback() { if (this._hass && !this.feed) this._follow(); }
-  disconnectedCallback() { this.feed?.stop(); this.feed = null; }
+  connectedCallback() {
+    window.addEventListener("family-kitchen-pin", this._pinned ||= () => { if (this.view && !this.form) this._draw(); });
+    if (this._hass && !this.feed) this._follow();
+    // Home Assistant puts a page away once the phone has been locked for five minutes, and puts it back after.
+    if (this._away) { this._away = false; if (this.open) this.dialog.showModal(); }
+    if (this.cook) this._wake();
+  }
+  disconnectedCallback() {
+    this.feed?.stop(); this.feed = null;
+    window.removeEventListener("family-kitchen-pin", this._pinned);
+    if (this.dialog.open) { this._away = true; this.dialog.removeAttribute("open"); }
+    this._sleep();
+  }
   _follow() {
     this.feed?.stop();
     this.feed = follow(this._hass, this.week, () => this._draw());
@@ -374,6 +389,7 @@ class KitchenCard extends HTMLElement {
     if (!this.view) { this.page.innerHTML = `<p class="sub">Loading…</p>`; return; }
     if (!this.view.recipes.length) { this.page.innerHTML = this._nothing(); return; }
     this.draw();
+    this._back();
     // Someone filling in a form keeps it, whatever changes on another screen.
     if (this.open && !this.form) this._refresh();
   }
@@ -494,7 +510,7 @@ class KitchenCard extends HTMLElement {
     if (telling) this.dialog.append(this.toaster);
     this.dialog.scrollTop = at;
   }
-  do_close() { this.dialog.close(); }
+  do_close() { this.open = null; if (this.cook) this._stop(); this.dialog.close(); }
 
   do_recipe({ id }) { this.form = null; this.edit = false; this.show(() => this._recipe(id)); }
   do_wholerecipe({ id }) {
@@ -502,6 +518,21 @@ class KitchenCard extends HTMLElement {
     history.pushState(null, "", `/family_kitchen/recipes/${id}`);
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
+  /* Pinned, a recipe is what this phone goes back to, and its screen stays on. */
+  _pin(recipe, name, meal, small = "small") {
+    if (!this._hass.panels?.family_kitchen) return "";
+    const on = pin.is(recipe, meal);
+    return `<button class="btn ${small} ${on ? "on" : ""}" aria-pressed="${on}" data-do="pin" data-key="pin" data-id="${recipe}" data-name="${esc(name)}" data-meal="${meal || ""}">${on ? "Pinned" : "Pin"}</button>`;
+  }
+  async do_pin({ id, name, meal }) {
+    if (pin.is(id, meal)) { this.do_unpinned(); return; }
+    const state = await pin.set({ recipe: id, name, ...(meal ? { meal, week: this.view.week } : {}), ...(this.cook ? { cook: this._cooking() } : {}) });
+    this.toast(state === null ? "This browser doesn't keep anything, so it can't be pinned here." : `Pinned. Home Assistant opens here again on this device${state === "on" ? ", and the screen stays on" : state === "touch" ? ". Tap once more to keep the screen on" : ". This browser can't keep the screen on"}.`);
+  }
+  do_unpinned() { pin.clear(); this.toast("Unpinned."); }
+  /* After a start that went back to the pin: open what was open. */
+  _back() {}
+  _recook(p) { if (p.cook) this.do_cook({ id: p.recipe, batches: p.cook.batches, meal: p.cook.meal, from: p.meal || "" }, null, p.cook.at); }
   do_edit() { this.edit = !this.edit; this.form = null; this._refresh(); }
 
   /* Adding an ingredient: find it, or describe a new one. */
@@ -597,7 +628,7 @@ class KitchenCard extends HTMLElement {
     const lines = r.lines.map((l, i) => `<li>${esc(l.as_written || l.name)}${flagged.has(i) ? `<p class="sub">${esc(flagged.get(i))} <button class="linkish" data-do="lineok" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}">It's right</button></p>` : ""}${this.edit
       ? `<div class="step"><label class="sub" for="q${i}">Shop for</label><input class="field" id="q${i}" type="number" inputmode="decimal" min="0" step="any" value="${l.qty ?? ""}" data-set="line" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}"><span class="sub">${esc(l.unit === "count" ? "" : l.unit)} ${esc(l.name)}</span><button class="linkish" data-do="removeline" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient || ""}" aria-label="Take ${esc(l.name)} off">Take off</button></div>${l.choice ? `<div class="step"><span class="tag">${esc(l.choice)}</span>${l.usual ? `<span class="sub">Bought unless you pick another</span>` : `<button class="linkish" data-do="usualone" data-id="${id}" data-line="${i}" data-ingredient="${l.ingredient}">Make this the usual one</button>`}</div>` : ""}` : ""}</li>`).join("");
     const url = link(r.source_link), notion = link(r.notion_url);
-    return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1>${r.steps.length ? `<button class="btn small go" data-do="cook" data-id="${id}" data-batches="${plan?.batches || 1}" data-meal="${plan?.meal || ""}">Cook it</button>` : ""}<button class="btn small" data-do="close">Close</button></header>
+    return `<div class="sheet"><header><h1 id="dt">${esc(r.name)}</h1>${r.steps.length ? `<button class="btn small go" data-do="cook" data-id="${id}" data-batches="${plan?.batches || 1}" data-meal="${plan?.meal || ""}" data-from="${plan?.id || ""}">Cook it</button>` : ""}${this._pin(id, r.name, plan?.id)}<button class="btn small" data-do="close">Close</button></header>
       ${this._img(r.photo, "original", "photo")}<p class="sub">${esc(facts)}</p>${r.cost ? `<p class="sub">${esc(this._costs(r, plan?.batches))}</p>` : ""}
       ${r.about ? `<p style="margin-top:8px;max-width:70ch">${esc(r.about)}</p>` : ""}
       ${r.history?.cooked ? `<p class="sub">Cooked ${count(r.history.cooked, "time")}${Object.entries(r.history.ratings).map(([k, v]) => `, “${esc(k)}” ${v > 1 ? v + " times" : ""}`).join("")}</p>` : ""}
@@ -630,14 +661,15 @@ class KitchenCard extends HTMLElement {
   }
 
   /* Cooking: full screen, one step at a time, and the screen stays on. */
-  async do_cook({ id, batches, meal }) {
+  async do_cook({ id, batches, meal, from }, _, at = 0) {
     const { ok, result: r } = await this.call("recipe", { recipe: id, batches: Number(batches) || 1 });
     if (!ok) return;
     let head = null;
     const steps = [];
     for (const text of r.steps) if (text.startsWith("# ")) head = text.slice(2); else steps.push({ text, head });
     if (!steps.length) { this.toast("This recipe has no steps yet."); return; }
-    this.cook = { r, steps, meal, at: 0, all: false };
+    this.cook = { r, steps, meal, from, at: Math.min(at, steps.length - 1), all: false };
+    this._step();
     this.form = null;
     this.dialog.className = "cook";
     this._wake();
@@ -654,9 +686,9 @@ class KitchenCard extends HTMLElement {
     }) ? i : -1)).filter((i) => i >= 0));
   }
   _stove() {
-    const { r, steps, at, all, meal } = this.cook, step = steps[at], now = this._named(step.text), last = at === steps.length - 1;
+    const { r, steps, at, all, meal, from } = this.cook, step = steps[at], now = this._named(step.text), last = at === steps.length - 1;
     const line = (row, i) => (row.heading ? `<li class="part">${esc(row.text.slice(2))}</li>` : `<li class="${now.has(i) ? "now" : ""}">${esc(r.scaled?.[i] || row.text)}</li>`);
-    return `<div class="stove"><header><h1 id="dt">${esc(r.name)}${r.batches === 1 ? "" : `<span class="sub" style="display:block;font-weight:400;font-size:16px">Ingredients ${this._times(r.batches)}. The steps are written for the whole one.</span>`}</h1><button class="btn small" data-do="close">Stop cooking</button></header>
+    return `<div class="stove"><header><h1 id="dt">${esc(r.name)}${r.batches === 1 ? "" : `<span class="sub" style="display:block;font-weight:400;font-size:16px">Ingredients ${this._times(r.batches)}. The steps are written for the whole one.</span>`}</h1>${this._pin(r.id, r.name, from)}<button class="btn small" data-do="close">Stop cooking</button></header>
       <div class="food ${all ? "all" : ""}"><h2>Ingredients</h2><ul>${r.rows.map(line).join("")}</ul></div>
       <div class="now-step" aria-live="polite"><p class="sub">${step.head ? `${esc(step.head)}, step` : "Step"} ${at + 1} of ${steps.length}</p><p class="txt">${esc(step.text)}</p>${this._small() ? `<button class="linkish" style="justify-self:start;margin-top:12px" data-do="allfood">${all ? "Only what this step names" : "All the ingredients"}</button>` : ""}</div>
       <footer><button class="btn" data-do="step" data-by="-1" ${at ? "" : "disabled"}>Back</button>${last ? (meal ? `<button class="btn go" data-do="cookdone">We cooked it</button>` : `<button class="btn go" data-do="close">Done</button>`) : `<button class="btn go" data-do="step" data-by="1">Next step</button>`}</footer></div>`;
@@ -666,34 +698,34 @@ class KitchenCard extends HTMLElement {
     const c = this.cook, to = c.at + Number(by);
     if (to < 0 || to >= c.steps.length) return;
     c.at = to;
+    this._step();
     await this._refresh();
     for (const x of this.dialog.querySelectorAll(".now-step")) x.scrollTop = 0;
     this.dialog.querySelector(".food .now")?.scrollIntoView({ block: "nearest" });
     this.dialog.querySelector(`[data-do="step"][data-by="${by}"]:not(:disabled), footer .go`)?.focus({ preventScroll: true });
   }
+  /* The pin remembers the step too. */
+  _cooking() { const c = this.cook; return { at: c.at, batches: c.r.batches || 1, meal: c.meal || "" }; }
+  _step() { if (pin.is(this.cook.r.id, this.cook.from)) pin.change({ cook: this._cooking() }); }
+  _stop() { const c = this.cook; if (c && pin.is(c.r.id, c.from)) pin.change({ cook: null }); this.cook = null; this._sleep(); }
+  _done(meal) { if (pin.get()?.meal === meal) pin.clear(); }
   do_allfood() { this.cook.all = !this.cook.all; this._refresh(); }
   async do_cookdone() {
     const id = this.cook.meal, { ok } = await this.call("meal", { meal: id, action: "cooked", value: true });
     if (!ok) return;
-    this._sleep();
+    this.open = null;
+    this._stop();
+    this._done(id);
     this.dialog.className = "";
     this.show(() => { const m = this.view.meals.find((x) => x.id === id); return m && `<div class="sheet"><h1 id="dt">How was it?</h1><p class="sub" style="margin:8px 0 6px">${esc(m.title)}</p><div class="acts">${RATINGS.map((x) => `<button class="btn ${m.rating === x ? "on" : ""}" data-do="ratecook" data-id="${id}" data-value="${x}">${x}</button>`).join("")}<button class="btn" data-do="close">Not now</button></div></div>`; });
   }
   async do_ratecook({ id, value }) { const { ok } = await this.call("meal", { meal: id, action: "rate", value }); if (ok) this.dialog.close(); }
-  /* Browsers let go of the lock whenever the page is hidden, so it's asked for again on the way back. */
-  async _wake() {
-    const again = async () => { if (document.visibilityState === "visible" && this.cook) try { this._lock = await navigator.wakeLock?.request("screen"); } catch { /* this browser won't, so the screen follows its own settings */ } };
-    if (!this._awake) { this._awake = again; document.addEventListener("visibilitychange", again); }
+  _wake() {
     this._turn ||= (e) => { if (this.cook && this.dialog.open && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); this.do_step({ by: e.key === "ArrowRight" ? 1 : -1 }); } };
     window.addEventListener("keydown", this._turn);
-    await again();
+    return screenOn.hold(this);
   }
-  _sleep() {
-    this.cook = null;
-    this._lock?.release?.().catch(() => {}); this._lock = null;
-    if (this._awake) { document.removeEventListener("visibilitychange", this._awake); this._awake = null; }
-    if (this._turn) window.removeEventListener("keydown", this._turn);
-  }
+  _sleep() { screenOn.release(this); if (this._turn) window.removeEventListener("keydown", this._turn); }
 
   /* What the store sells of one ingredient: its brand, and the sizes and prices on file. */
   do_store({ id }) { this.form = null; this.dialog.className = ""; this.show(() => this._store(id)); }
@@ -785,6 +817,14 @@ class DinnersCard extends KitchenCard {
     return `<button class="picked ${m.cooked ? "done" : m.slot === "Carry over" ? "carry" : ""}" data-do="meal" data-drag="${m.id}" data-id="${m.id}">${this._img(m.photo, "512x512")}<b>${esc(m.title)}</b><i>${esc(line)}</i>${m.already_bought || m.cooked || !this._buying(m) ? "" : `<i>${this._buying(m)}</i>`}</button>`;
   }
   _part(m) { const by = m.serves ? m.makes / m.serves : 1; return m.servings && by === 0.5 ? "Half, makes " : m.servings && by === 2 ? "Double, makes " : "Makes "; }
+  _back() {
+    const p = pin.due((x) => x.meal) || this._due;
+    this._due = null;
+    if (!p || this.dialog.open) return;
+    if (this.view.meals.some((m) => m.id === p.meal)) { if (p.cook) this._recook(p); else this.do_meal({ id: p.meal }); }
+    else if (p.week && p.week !== this.view.week && this.week !== p.week) { this._due = p; this.showWeek(p.week); }
+    else { pin.clear(); this.toast(`${p.name} isn't planned any more, so it's unpinned.`); }
+  }
   do_week({ week }) { this.showWeek(week || null); }
   do_newweek({ week }) {
     this.show(() => {
@@ -806,7 +846,7 @@ class DinnersCard extends KitchenCard {
     this.show(async () => {
       const m = this.view.meals.find((x) => x.id === id);
       if (!m) return null;
-      const picked = m.slot === "Confirmed" || m.slot === "Carry over", much = await this._much(m), plan = { above: picked ? this._tonight(m, much) : "", under: this._foot(m.day, picked, id), meal: picked && !m.cooked ? id : "", batches: m.makes && m.serves ? Math.round((m.makes / m.serves) * 1e4) / 1e4 : 1 };
+      const picked = m.slot === "Confirmed" || m.slot === "Carry over", much = await this._much(m), plan = { above: picked ? this._tonight(m, much) : "", under: this._foot(m.day, picked, id), id, meal: picked && !m.cooked ? id : "", batches: m.makes && m.serves ? Math.round((m.makes / m.serves) * 1e4) / 1e4 : 1 };
       const why = m.why && !picked ? `<p style="margin-top:12px;max-width:70ch"><span class="sub">Why this one:</span> ${esc(m.why)}</p>` : "";
       const html = m.recipe && m.type !== "Leftovers" ? await this._recipe(m.recipe, { ...plan, above: plan.above || why + much }) : null;
       return html || `<div class="sheet"><header><h1 id="dt">${esc(m.title)}</h1><button class="btn small" data-do="close">Close</button></header>${m.type === "Leftovers" ? `<p class="sub">Nothing to buy.</p>` : `<p class="sub">This one has no recipe linked.</p>`}${why}${plan.above}${plan.under}</div>`;
@@ -949,7 +989,7 @@ class DinnersCard extends KitchenCard {
 
   do_pickone({ id, group, options }) { this._act(id, "pick", { group, options: JSON.parse(options) }); }
   _act(id, action, value) { return this.call("meal", { meal: id, action, ...(value === undefined ? {} : { value }) }); }
-  do_cooked({ id, value }) { this._act(id, "cooked", !!value); }
+  async do_cooked({ id, value }) { const { ok } = await this._act(id, "cooked", !!value); if (ok && value) this._done(id); }
   do_over({ id }) { this._act(id, "carry_over"); }
   do_rate({ id, value }) { this._act(id, "rate", value || null); }
   set_makes({ id }, value) { if (value) this._act(id, "servings", Number(value)); }
@@ -1076,4 +1116,4 @@ for (const [tag, cls, name, description] of CARDS) {
   if (!window.customCards.some((c) => c.type === tag)) window.customCards.push({ type: tag, name, description });
 }
 
-export { AISLES, DAYS, DinnersCard, EFFORTS, dollars, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, esc, link, num, shortDate };
+export { AISLES, DAYS, DinnersCard, EFFORTS, dollars, GroceriesCard, KitchenCard, LONG, TIERS, UNIT_NAMES, count, esc, link, num, pin, shortDate };

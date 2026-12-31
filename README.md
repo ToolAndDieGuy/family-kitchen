@@ -10,6 +10,7 @@ alongside any dashboard, Family Hub included, and needs no other service.
 - **Brands**: one usual brand, and another for any ingredient you choose.
 - **Half, Whole or Double**, and a leftovers night when a dinner makes enough for two.
 - **Cook it**: one step at a time in large type, with that step's ingredients standing out.
+- **Pin**: a pinned recipe comes back when Home Assistant is reopened on that phone, and keeps its screen on.
 - **Groceries**: worked out from the dinners you picked, in whole packages, less what is in the house. Open a line to
   see which recipe needs it and in what words. Approving freezes the list, and any later change is shown.
 - **Extra shopping**: a separate list for recipes outside the week's plan, with its own approval. Leave a recipe's servings
