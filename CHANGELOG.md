@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.7
+
+Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
+
+- **A pinned recipe also comes back when a button on the phone's home screen opens a dashboard**, not only the first page. Once you're in, tapping a dashboard
+  still opens it, and a link to one view of a dashboard still opens that view.
+
 ## 0.8.6
 
 Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
