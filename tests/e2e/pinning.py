@@ -185,6 +185,35 @@ async def main() -> None:
         await page.goto(url)
         await page.wait_for_timeout(3000)
         check("a pin from yesterday has let go", not (await path(page)).startswith("/family_kitchen"), await path(page))
+
+        print("\n# How the phone apps start")
+        away = "history.pushState(null, '', '{}'); window.dispatchEvent(new CustomEvent('location-changed', {{ detail: {{ replace: false }} }}))"
+        await page.goto(f"{url}/family_kitchen/recipes/chili")
+        await page.locator(P).get_by_role("button", name="Pin", exact=True).click()
+        await page.get_by_text("and the screen stays on").wait_for()
+        await page.goto(f"{url}/?external_auth=0")
+        await page.wait_for_selector(f"{P} .rec")
+        for to in ("/", "/home"):
+            await page.evaluate(away.format(to))
+            await page.wait_for_timeout(1500)
+            check(
+                f"an app that goes to {to} by itself after opening is brought back",
+                await path(page) == "/family_kitchen/recipes/chili",
+                await path(page),
+            )
+        await page.locator(f"{P} .title").tap()
+        await page.evaluate(away.format("/home"))
+        await page.wait_for_timeout(1500)
+        check("someone who taps there stays there", await path(page) != "/family_kitchen/recipes/chili", await path(page))
+        await alex("frontend/set_user_data", key="core", value={"default_panel": "history"})
+        await page.goto(f"{url}/history")
+        await page.wait_for_selector(f"{P} .rec")
+        check("a start on a first page of your own goes back too", await path(page) == "/family_kitchen/recipes/chili")
+        await page.goto(url)
+        await page.wait_for_selector(f"{P} .rec")
+        await page.wait_for_timeout(1500)
+        check("also from the bare address", await path(page) == "/family_kitchen/recipes/chili", await path(page))
+        await alex("frontend/set_user_data", key="core", value={})
         check("no errors on any page", not errors, errors[:3])
         await browser.close()
         await house.fresh(alex)

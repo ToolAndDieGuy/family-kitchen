@@ -89,21 +89,51 @@ const pin = {
 
 /* A link from a notification opens what it says. Only a start on the first page, or where this phone was left, goes to the pin. */
 const FIRST = /^\/(?:(?:lovelace|home)(?:\/(?:0|default_view|overview))?)?\/?$/;
+const house = () => document.querySelector("home-assistant")?.hass;
+/* The first page can also be a dashboard of your own, chosen for this login or for the whole house. */
+const first = (path) => {
+  const hass = house(), own = hass?.userData?.default_panel || hass?.systemData?.default_panel;
+  return FIRST.test(path) || (!!own && [`/${own}`, `/${own}/`, `/${own}/0`].includes(path));
+};
+const go = (path) => {
+  pin.back = true;
+  if (location.pathname === path) return;
+  history.pushState(null, "", path);
+  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+};
+/* The phone app can send the page to the first view by itself, just after it opens. Until someone touches the screen, the pin goes first. */
+let guard = null;
+const keep = () => {
+  guard?.();
+  let left = 3;
+  // Straight away, so Home Assistant never gets to draw the other page.
+  const moved = () => {
+    const p = read();
+    if (!p || !first(location.pathname)) return;
+    if (left-- > 0) go(pin.path(p)); else stop();
+  };
+  const stop = () => {
+    clearTimeout(timer); guard = null;
+    window.removeEventListener("location-changed", moved);
+    for (const e of ["pointerdown", "keydown"]) window.removeEventListener(e, stop, true);
+  };
+  const timer = setTimeout(stop, 15000);
+  guard = stop;
+  window.addEventListener("location-changed", moved);
+  for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, stop, true);
+};
 const start = async () => {
-  const p = read();
-  if (!p) return;
+  if (!read()) return;
   screenOn.hold("pin");
-  const came = new URL(performance.getEntriesByType("navigation")[0]?.name || location.href, location.href).pathname, path = pin.path(p);
-  if (!FIRST.test(came) && came !== p.last && came !== path) return;
+  const came = new URL(performance.getEntriesByType("navigation")[0]?.name || location.href, location.href).pathname;
   for (let i = 0; i < 300; i++) {
-    const hass = document.querySelector("home-assistant")?.hass;
-    if (hass?.panels && hass.states && hass.user) {
-      if (!hass.panels.family_kitchen || !read()) return;
-      pin.back = true;
-      if (location.pathname !== path) {
-        history.pushState(null, "", path);
-        window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
-      }
+    const hass = house();
+    // Which page is first arrives a little after the rest. Older versions of Home Assistant never say.
+    if (hass?.panels && hass.states && hass.user && ((hass.userData && hass.systemData) || i > 25)) {
+      const p = read();
+      if (!p || !hass.panels.family_kitchen || !(first(came) || came === p.last || came === pin.path(p))) return;
+      keep();
+      go(pin.path(p));
       return;
     }
     await new Promise((r) => setTimeout(r, 200));
@@ -114,8 +144,10 @@ if (!window.familyKitchenPin) {
   window.familyKitchenPin = { pin, screenOn };
   const leave = () => { const p = read(); if (p) write({ ...p, last: location.pathname }); };
   document.addEventListener("visibilitychange", () => {
+    const p = read();
     if (document.visibilityState === "hidden") leave();
-    else if (!read()) { screenOn.release("pin"); told(); }
+    else if (!p) { screenOn.release("pin"); told(); }
+    else if (location.pathname === pin.path(p)) keep();
   });
   window.addEventListener("pagehide", leave);
   // Another tab of the same browser can unpin it.
