@@ -87,17 +87,21 @@ const pin = {
   due(fits) { const p = this.back && read(); if (!p || !fits(p)) return null; this.back = false; return p; },
 };
 
-/* A link from a notification opens what it says. Only a start on the first page, or where this phone was left, goes to the pin. */
+/* A link to one view of a dashboard, like in a notification, opens what it says. A start on the first page, where this phone was left, or
+ * a dashboard as a whole, like a button on the phone's home screen opens, goes to the pin.
+ */
 const FIRST = /^\/(?:(?:lovelace|home)(?:\/(?:0|default_view|overview))?)?\/?$/;
 const house = () => document.querySelector("home-assistant")?.hass;
 /* The first page can also be a dashboard of your own, chosen for this login or for the whole house. */
 const chosen = () => { const hass = house(); return hass?.userData?.default_panel || hass?.systemData?.default_panel; };
+const root = (path) => path.split("/")[1];
+const board = (path) => house()?.panels?.[root(path)]?.component_name === "lovelace";
 const first = (path) => {
   const own = chosen();
-  return FIRST.test(path) || (!!own && [`/${own}`, `/${own}/`, `/${own}/0`].includes(path));
+  return FIRST.test(path) || ((root(path) === own || board(path)) && /^\/[^/]+(?:\/0?)?$/.test(path));
 };
 /* The first page, or any view of a dashboard that can be it. */
-const home = (path) => first(path) || [chosen(), "lovelace", "home"].includes(path.split("/")[1]);
+const home = (path) => first(path) || [chosen(), "lovelace", "home"].includes(root(path));
 const go = (path) => {
   pin.back = true;
   if (location.pathname === path) return;
@@ -113,7 +117,7 @@ const keep = (starting) => {
   let left = 3, touched = false;
   // Straight away, so Home Assistant never gets to draw the other page.
   const moved = (e) => {
-    const p = read(), path = location.pathname, late = starting && !!e.detail?.replace && home(path);
+    const p = read(), path = location.pathname, late = starting && !!e.detail?.replace && (home(path) || board(path));
     if (!p || path === pin.path(p)) return;
     if (late || (!touched && first(path))) { if (left-- > 0) go(pin.path(p)); else stop(); } else if (touched) stop();
   };
@@ -159,7 +163,7 @@ if (!window.familyKitchenPin) {
   const sent = (e) => {
     const p = read(), from = at;
     at = location.pathname;
-    if (!p || !home(at) || (at !== "/" && home(from))) return;
+    if (!p || !home(at) || (at !== "/" && root(at) === root(from))) return;
     if (document.visibilityState === "hidden" || (e.type !== "popstate" && from === pin.path(p) && Date.now() - touched > 3000)) go(pin.path(p));
   };
   for (const e of ["location-changed", "popstate"]) window.addEventListener(e, sent);
