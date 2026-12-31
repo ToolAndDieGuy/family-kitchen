@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.5
+
+Reloading the integration is enough for this one. Home Assistant doesn't have to restart.
+
+- **A pinned recipe stays open when your first page is a dashboard of your own.** That dashboard finished loading a moment later and took the page back.
+
 ## 0.8.4
 
 Reloading the integration is enough for this one. Home Assistant doesn't have to restart.

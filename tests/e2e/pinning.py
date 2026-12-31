@@ -213,6 +213,37 @@ async def main() -> None:
         await page.wait_for_selector(f"{P} .rec")
         await page.wait_for_timeout(1500)
         check("also from the bare address", await path(page) == "/family_kitchen/recipes/chili", await path(page))
+        # A dashboard of your own opens its first view when its settings arrive, which can be after the pin took over.
+        await alex("lovelace/dashboards/create", url_path="first-board", title="First", mode="storage")
+        await alex(
+            "lovelace/config/save",
+            url_path="first-board",
+            config={"views": [{"path": "overview", "title": "Overview", "cards": []}, {"path": "more", "title": "More", "cards": []}]},
+        )
+        await alex("frontend/set_user_data", key="core", value={"default_panel": "first-board"})
+        for came in ("", "/first-board"):
+            await page.goto(f"{url}{came}")
+            await page.wait_for_timeout(5000)
+            check(
+                f"a dashboard as the first page, from {came or 'the bare address'}",
+                await path(page) == "/family_kitchen/recipes/chili",
+                await path(page),
+            )
+        await page.locator(f"{P} .title").tap()
+        await page.evaluate(
+            "history.replaceState(null, '', '/first-board/overview'); window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: true } }))"
+        )
+        await page.wait_for_timeout(800)
+        check("a late dashboard doesn't win, even after a touch", await path(page) == "/family_kitchen/recipes/chili", await path(page))
+        await page.goto(url)
+        await page.wait_for_selector(f"{P} .rec")
+        await page.locator(f"{P} .title").tap()
+        await page.evaluate(away.format("/first-board"))
+        await page.wait_for_timeout(2500)
+        check("choosing that dashboard opens it", await path(page) == "/first-board/overview", await path(page))
+        await page.goto(f"{url}/first-board/more")
+        await page.wait_for_timeout(3000)
+        check("a link to another view of it opens that view", await path(page) == "/first-board/more", await path(page))
         await alex("frontend/set_user_data", key="core", value={})
         check("no errors on any page", not errors, errors[:3])
         await browser.close()
