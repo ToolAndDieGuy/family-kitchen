@@ -91,8 +91,9 @@ const pin = {
 const FIRST = /^\/(?:(?:lovelace|home)(?:\/(?:0|default_view|overview))?)?\/?$/;
 const house = () => document.querySelector("home-assistant")?.hass;
 /* The first page can also be a dashboard of your own, chosen for this login or for the whole house. */
+const chosen = () => { const hass = house(); return hass?.userData?.default_panel || hass?.systemData?.default_panel; };
 const first = (path) => {
-  const hass = house(), own = hass?.userData?.default_panel || hass?.systemData?.default_panel;
+  const own = chosen();
   return FIRST.test(path) || (!!own && [`/${own}`, `/${own}/`, `/${own}/0`].includes(path));
 };
 const go = (path) => {
@@ -101,26 +102,29 @@ const go = (path) => {
   history.pushState(null, "", path);
   window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
 };
-/* The phone app can send the page to the first view by itself, just after it opens. Until someone touches the screen, the pin goes first. */
+/* A dashboard that was already loading when the pin took over still opens its first view once it's ready, seconds later on a phone.
+ * The phone app can also send the page to the first view by itself. For a while after opening, the pin goes first, until someone picks a page.
+ */
 let guard = null;
-const keep = () => {
+const keep = (starting) => {
   guard?.();
-  let left = 3;
+  let left = 3, touched = false;
   // Straight away, so Home Assistant never gets to draw the other page.
-  const moved = () => {
-    const p = read();
-    if (!p || !first(location.pathname)) return;
-    if (left-- > 0) go(pin.path(p)); else stop();
+  const moved = (e) => {
+    const p = read(), path = location.pathname, late = starting && !!e.detail?.replace && [chosen(), "lovelace", "home"].includes(path.split("/")[1]);
+    if (!p || path === pin.path(p)) return;
+    if (late || (!touched && first(path))) { if (left-- > 0) go(pin.path(p)); else stop(); } else if (touched) stop();
   };
+  const touch = () => { touched = true; };
   const stop = () => {
     clearTimeout(timer); guard = null;
     window.removeEventListener("location-changed", moved);
-    for (const e of ["pointerdown", "keydown"]) window.removeEventListener(e, stop, true);
+    for (const e of ["pointerdown", "keydown"]) window.removeEventListener(e, touch, true);
   };
   const timer = setTimeout(stop, 15000);
   guard = stop;
   window.addEventListener("location-changed", moved);
-  for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, stop, true);
+  for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, touch, true);
 };
 const start = async () => {
   if (!read()) return;
@@ -132,7 +136,7 @@ const start = async () => {
     if (hass?.panels && hass.states && hass.user && ((hass.userData && hass.systemData) || i > 25)) {
       const p = read();
       if (!p || !hass.panels.family_kitchen || !(first(came) || came === p.last || came === pin.path(p))) return;
-      keep();
+      keep(true);
       go(pin.path(p));
       return;
     }
@@ -147,7 +151,7 @@ if (!window.familyKitchenPin) {
     const p = read();
     if (document.visibilityState === "hidden") leave();
     else if (!p) { screenOn.release("pin"); told(); }
-    else if (location.pathname === pin.path(p)) keep();
+    else if (location.pathname === pin.path(p)) keep(false);
   });
   window.addEventListener("pagehide", leave);
   // Another tab of the same browser can unpin it.
